@@ -7,7 +7,15 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.SharedPreferences
-import android.graphics.*
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas as AndroidCanvas
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
+import android.graphics.Paint
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
+import android.graphics.Typeface
 import android.net.Uri
 import android.os.BatteryManager
 import android.os.Bundle
@@ -24,15 +32,13 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -369,86 +375,84 @@ fun LiveWallpaperPreviewSurface(
             activeColumns = BooleanArray(columns) { Random.nextFloat() <= density }
         }
 
-        drawIntoCanvas { canvas ->
-            val native = canvas.nativeCanvas
+        val native = drawContext.canvas.nativeCanvas
 
-            // 1. Black Background
-            native.drawColor(android.graphics.Color.BLACK)
+        // 1. Black Background
+        native.drawColor(android.graphics.Color.BLACK)
 
-            // 2. Draw Falling Text Streams
-            val primaryColor = android.graphics.Color.HSVToColor(
-                floatArrayOf(hue, 1.0f, brightness.coerceIn(0f, 1f))
-            )
-            val headColor = android.graphics.Color.HSVToColor(
-                floatArrayOf(hue, 0.25f, (brightness * 1.25f).coerceIn(0f, 1f))
-            )
+        // 2. Draw Falling Text Streams
+        val primaryColor = android.graphics.Color.HSVToColor(
+            floatArrayOf(hue, 1.0f, brightness.coerceIn(0f, 1f))
+        )
+        val headColor = android.graphics.Color.HSVToColor(
+            floatArrayOf(hue, 0.25f, (brightness * 1.25f).coerceIn(0f, 1f))
+        )
 
-            val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                textSize = fontSize
-                typeface = Typeface.MONOSPACE
-                isFakeBoldText = true
-                color = primaryColor
-                setShadowLayer(8f, 0f, 0f, primaryColor)
-            }
-
-            val headPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                textSize = fontSize
-                typeface = Typeface.MONOSPACE
-                isFakeBoldText = true
-                color = headColor
-                setShadowLayer(14f, 0f, 0f, headColor)
-            }
-
-            val saveId = native.saveLayer(0f, 0f, size.width, size.height, null)
-
-            for (i in 0 until columns) {
-                if (!activeColumns[i]) continue
-
-                val x = i * fontSize
-                val y = drops[i] * fontSize
-
-                val char = matrixChars[Random.nextInt(matrixChars.length)].toString()
-                native.drawText(char, x, y, headPaint)
-
-                val trailChar = matrixChars[Random.nextInt(matrixChars.length)].toString()
-                native.drawText(trailChar, x, y - fontSize, textPaint)
-
-                if (y > size.height && Random.nextFloat() > 0.95f) {
-                    drops[i] = 0
-                    activeColumns[i] = Random.nextFloat() <= density
-                }
-                drops[i] += speeds[i]
-            }
-
-            // 3. Composite Photo Using Selected Blending Mode
-            rawPhoto?.let { photo ->
-                val scaledPhoto = ThumbnailUtilsCompat.centerCrop(photo, w, h)
-                val pdMode = when (blendMode) {
-                    "SCREEN" -> PorterDuff.Mode.SCREEN
-                    "OVERLAY" -> PorterDuff.Mode.OVERLAY
-                    "ADD" -> PorterDuff.Mode.ADD
-                    "SRC_ATOP" -> PorterDuff.Mode.SRC_ATOP
-                    else -> PorterDuff.Mode.MULTIPLY
-                }
-
-                val photoPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    xfermode = PorterDuffXfermode(pdMode)
-                    alpha = (opacity * 255).toInt().coerceIn(0, 255)
-                    colorFilter = createBrightnessAndHueFilter(brightness, hue)
-                }
-
-                if (pdMode == PorterDuff.Mode.SCREEN || pdMode == PorterDuff.Mode.ADD) {
-                    val basePaint = Paint().apply {
-                        alpha = (opacity * 100).toInt()
-                        colorFilter = photoPaint.colorFilter
-                    }
-                    native.drawBitmap(scaledPhoto, 0f, 0f, basePaint)
-                }
-                native.drawBitmap(scaledPhoto, 0f, 0f, photoPaint)
-            }
-
-            native.restoreToCount(saveId)
+        val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            textSize = fontSize
+            typeface = Typeface.MONOSPACE
+            isFakeBoldText = true
+            color = primaryColor
+            setShadowLayer(8f, 0f, 0f, primaryColor)
         }
+
+        val headPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            textSize = fontSize
+            typeface = Typeface.MONOSPACE
+            isFakeBoldText = true
+            color = headColor
+            setShadowLayer(14f, 0f, 0f, headColor)
+        }
+
+        val saveId = native.saveLayer(0f, 0f, size.width, size.height, null)
+
+        for (i in 0 until columns) {
+            if (!activeColumns[i]) continue
+
+            val x = i * fontSize
+            val y = drops[i] * fontSize
+
+            val char = matrixChars[Random.nextInt(matrixChars.length)].toString()
+            native.drawText(char, x, y, headPaint)
+
+            val trailChar = matrixChars[Random.nextInt(matrixChars.length)].toString()
+            native.drawText(trailChar, x, y - fontSize, textPaint)
+
+            if (y > size.height && Random.nextFloat() > 0.95f) {
+                drops[i] = 0
+                activeColumns[i] = Random.nextFloat() <= density
+            }
+            drops[i] += speeds[i]
+        }
+
+        // 3. Composite Photo Using Selected Blending Mode
+        rawPhoto?.let { photo ->
+            val scaledPhoto = ThumbnailUtilsCompat.centerCrop(photo, w, h)
+            val pdMode = when (blendMode) {
+                "SCREEN" -> PorterDuff.Mode.SCREEN
+                "OVERLAY" -> PorterDuff.Mode.OVERLAY
+                "ADD" -> PorterDuff.Mode.ADD
+                "SRC_ATOP" -> PorterDuff.Mode.SRC_ATOP
+                else -> PorterDuff.Mode.MULTIPLY
+            }
+
+            val photoPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                xfermode = PorterDuffXfermode(pdMode)
+                alpha = (opacity * 255).toInt().coerceIn(0, 255)
+                colorFilter = createBrightnessAndHueFilter(brightness, hue)
+            }
+
+            if (pdMode == PorterDuff.Mode.SCREEN || pdMode == PorterDuff.Mode.ADD) {
+                val basePaint = Paint().apply {
+                    alpha = (opacity * 100).toInt()
+                    colorFilter = photoPaint.colorFilter
+                }
+                native.drawBitmap(scaledPhoto, 0f, 0f, basePaint)
+            }
+            native.drawBitmap(scaledPhoto, 0f, 0f, photoPaint)
+        }
+
+        native.restoreToCount(saveId)
     }
 }
 
@@ -495,7 +499,7 @@ class MatrixWallpaperService : WallpaperService() {
         private var rawPhotoBitmap: Bitmap? = null
         private var scaledPhotoBitmap: Bitmap? = null
         private var codeBufferBitmap: Bitmap? = null
-        private var codeBufferCanvas: Canvas? = null
+        private var codeBufferCanvas: AndroidCanvas? = null
 
         private val trailFadePaint = Paint().apply {
             color = android.graphics.Color.argb(38, 0, 0, 0)
@@ -578,7 +582,7 @@ class MatrixWallpaperService : WallpaperService() {
             activeCols = BooleanArray(columns) { Random.nextFloat() <= density }
 
             codeBufferBitmap = Bitmap.createBitmap(surfaceWidth, surfaceHeight, Bitmap.Config.ARGB_8888)
-            codeBufferCanvas = Canvas(codeBufferBitmap!!)
+            codeBufferCanvas = AndroidCanvas(codeBufferBitmap!!)
             codeBufferCanvas?.drawColor(android.graphics.Color.BLACK)
         }
 
@@ -658,7 +662,7 @@ class MatrixWallpaperService : WallpaperService() {
 
         private fun drawFrame() {
             val holder = surfaceHolder
-            var canvas: Canvas? = null
+            var canvas: AndroidCanvas? = null
             try {
                 canvas = holder.lockCanvas()
                 if (canvas != null && codeBufferCanvas != null && codeBufferBitmap != null) {
