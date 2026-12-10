@@ -18,6 +18,7 @@ import android.graphics.PorterDuffXfermode
 import android.graphics.Typeface
 import android.net.Uri
 import android.os.BatteryManager
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -661,7 +662,7 @@ private fun saveUriToInternalStorage(context: Context, uri: Uri) {
 }
 
 // ============================================================================
-// 3. LIVE WALLPAPER SERVICE ENGINE
+// 3. LIVE WALLPAPER SERVICE ENGINE (WITH HARDWARE ACCELERATION)
 // ============================================================================
 
 class MatrixWallpaperService : WallpaperService() {
@@ -879,11 +880,24 @@ class MatrixWallpaperService : WallpaperService() {
             scaledPhotoBitmap = ThumbnailUtilsCompat.centerCrop(raw, surfaceWidth, surfaceHeight)
         }
 
+        /**
+         * Draws each frame using hardware-accelerated canvas on API 26+ (Android 8.0+)
+         * with graceful fallback to software rendering.
+         */
         private fun drawFrame() {
             val holder = surfaceHolder
             var canvas: AndroidCanvas? = null
             try {
-                canvas = holder.lockCanvas()
+                // Hardware-accelerated canvas on Android 8.0+ (API 26+)
+                canvas = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    try {
+                        holder.lockHardwareCanvas()
+                    } catch (_: Exception) {
+                        holder.lockCanvas()
+                    }
+                } else {
+                    holder.lockCanvas()
+                }
 
                 val buffer = codeBufferCanvas
                 val bufferBmp = codeBufferBitmap
