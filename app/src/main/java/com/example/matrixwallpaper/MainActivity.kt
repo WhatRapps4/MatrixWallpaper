@@ -38,7 +38,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -74,13 +73,16 @@ fun WallpaperSettingsScreen() {
     // User Config State
     var hue by remember { mutableFloatStateOf(prefs.getFloat("hue", 120f)) }
     var brightness by remember { mutableFloatStateOf(prefs.getFloat("brightness", 1.0f)) }
+    var contrast by remember { mutableFloatStateOf(prefs.getFloat("contrast", 1.0f)) }
     var opacity by remember { mutableFloatStateOf(prefs.getFloat("opacity", 0.85f)) }
     var blendMode by remember { mutableStateOf(prefs.getString("blend_mode", "MULTIPLY") ?: "MULTIPLY") }
-    var fontSizeVal by remember { mutableFloatStateOf(prefs.getFloat("font_size", 36f)) }
-    var densityVal by remember { mutableFloatStateOf(prefs.getFloat("density", 0.70f)) }
+    var fontSizeVal by remember { mutableFloatStateOf(prefs.getFloat("font_size", 32f)) }
+    var densityVal by remember { mutableFloatStateOf(prefs.getFloat("density", 0.85f)) }
     var batteryColorShift by remember { mutableStateOf(prefs.getBoolean("battery_shift", false)) }
+    var invertColors by remember { mutableStateOf(prefs.getBoolean("invert_colors", false)) }
+    var visualEffect by remember { mutableStateOf(prefs.getString("visual_effect", "NONE") ?: "NONE") }
 
-    // Live Battery Level
+    // Live Battery Level Tracking
     var currentBatteryPct by remember { mutableFloatStateOf(100f) }
     DisposableEffect(batteryColorShift) {
         val receiver = object : BroadcastReceiver() {
@@ -99,7 +101,7 @@ fun WallpaperSettingsScreen() {
         }
     }
 
-    // Effective Hue: Shifts from 120° (Green) down to 0° (Dark Red) if battery mode is enabled
+    // Effective Hue: Shifts from 120° (Green) down to 0° (Dark Red) as battery drains
     val effectiveHue = if (batteryColorShift) {
         (currentBatteryPct.coerceIn(1f, 100f) / 100f) * 120f
     } else {
@@ -121,11 +123,18 @@ fun WallpaperSettingsScreen() {
     }
 
     val blendOptions = listOf(
-        "MULTIPLY" to "Code takes Photo Likeness (Best Silhouette)",
-        "SCREEN" to "Soft Glow Overlay",
+        "MULTIPLY" to "Code takes Photo Likeness (Dense Character Portrait)",
+        "SCREEN" to "Soft Luminous Overlay",
         "OVERLAY" to "High-Contrast Construct",
         "ADD" to "Neon Cyber Highlight",
-        "SRC_ATOP" to "Strict Photo Mask"
+        "SRC_ATOP" to "Strict Rain Mask"
+    )
+
+    val visualEffects = listOf(
+        "NONE" to "Normal (Color Tones)",
+        "MONOCHROME" to "Construct B&W (Code illuminates black/white portrait)",
+        "SOLARIZE" to "Cyberpunk High-Gain (Vibrant metallic edge glow)",
+        "SEPIA" to "Amber Vintage CRT Terminal"
     )
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -135,7 +144,10 @@ fun WallpaperSettingsScreen() {
             photoReloadTrigger = photoReloadTrigger,
             hue = effectiveHue,
             brightness = brightness,
+            contrast = contrast,
             opacity = opacity,
+            invertColors = invertColors,
+            visualEffect = visualEffect,
             blendMode = blendMode,
             fontSize = fontSizeVal,
             density = densityVal,
@@ -196,10 +208,17 @@ fun WallpaperSettingsScreen() {
                             fontSizeVal = it
                             prefs.edit().putFloat("font_size", it).apply()
                         },
-                        valueRange = 18f..64f
+                        valueRange = 16f..56f
                     )
 
-                    Text("Stream Density: ${(densityVal * 100).toInt()}%", color = Color.LightGray, fontSize = 13.sp)
+                    val coverageLabel = when {
+                        densityVal >= 0.85f -> "Full Wallpaper Coverage (Image Fully Structured by Rain)"
+                        densityVal >= 0.55f -> "Balanced Digital Streams"
+                        else -> "Sparse Code Rain (Minimal Image Silhouette)"
+                    }
+
+                    Text("Stream Density & Screen Coverage: ${(densityVal * 100).toInt()}%", color = Color.LightGray, fontSize = 13.sp)
+                    Text(coverageLabel, color = Color(0xFF00FF41), fontSize = 11.sp, fontWeight = FontWeight.Medium)
                     Slider(
                         value = densityVal,
                         onValueChange = {
@@ -211,7 +230,68 @@ fun WallpaperSettingsScreen() {
                 }
             }
 
-            // 3. Battery-Level Adaptive Color
+            // 3. Image Contrast, Invert & Special FX
+            Card(colors = CardDefaults.cardColors(containerColor = Color(0xCC161616))) {
+                Column(modifier = Modifier.padding(14.dp).fillMaxWidth()) {
+                    Text("3. Image Effects & Inversion", color = Color.White, fontWeight = FontWeight.SemiBold)
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    // Invert Colors Toggle
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Invert Photo Colors", color = Color.White, fontSize = 14.sp)
+                            Text("Turns bright backgrounds dark & dark subjects luminous", color = Color.Gray, fontSize = 11.sp)
+                        }
+                        Switch(
+                            checked = invertColors,
+                            onCheckedChange = {
+                                invertColors = it
+                                prefs.edit().putBoolean("invert_colors", it).apply()
+                            }
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    // Contrast Slider
+                    Text("Image Contrast: ${(contrast * 100).toInt()}%", color = Color.LightGray, fontSize = 13.sp)
+                    Slider(
+                        value = contrast,
+                        onValueChange = {
+                            contrast = it
+                            prefs.edit().putFloat("contrast", it).apply()
+                        },
+                        valueRange = 0.5f..2.5f
+                    )
+
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text("Special Visual Styles:", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                    visualEffects.forEach { (effKey, desc) ->
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            RadioButton(
+                                selected = (visualEffect == effKey),
+                                onClick = {
+                                    visualEffect = effKey
+                                    prefs.edit().putString("visual_effect", effKey).apply()
+                                }
+                            )
+                            Column {
+                                Text(text = effKey, color = Color(0xFF00FF41), fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                Text(text = desc, color = Color.Gray, fontSize = 11.sp)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 4. Battery-Level Adaptive Color
             Card(colors = CardDefaults.cardColors(containerColor = Color(0xCC161616))) {
                 Column(modifier = Modifier.padding(14.dp).fillMaxWidth()) {
                     Row(
@@ -220,7 +300,7 @@ fun WallpaperSettingsScreen() {
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("3. Battery-Adaptive Color Shift", color = Color.White, fontWeight = FontWeight.SemiBold)
+                            Text("4. Battery-Adaptive Color Shift", color = Color.White, fontWeight = FontWeight.SemiBold)
                             Text(
                                 "Green at 100% → Dark Red at 1% (${currentBatteryPct.toInt()}% current)",
                                 color = Color.Gray,
@@ -238,10 +318,10 @@ fun WallpaperSettingsScreen() {
                 }
             }
 
-            // 4. Color, Brightness & Opacity
+            // 5. Color, Brightness & Opacity
             Card(colors = CardDefaults.cardColors(containerColor = Color(0xCC161616))) {
                 Column(modifier = Modifier.padding(14.dp).fillMaxWidth()) {
-                    Text("4. Color & Photo Blending", color = Color.White, fontWeight = FontWeight.SemiBold)
+                    Text("5. Color & Photo Blending", color = Color.White, fontWeight = FontWeight.SemiBold)
                     Spacer(modifier = Modifier.height(8.dp))
 
                     if (!batteryColorShift) {
@@ -278,10 +358,10 @@ fun WallpaperSettingsScreen() {
                 }
             }
 
-            // 5. Blending Modes
+            // 6. Blending Modes
             Card(colors = CardDefaults.cardColors(containerColor = Color(0xCC161616))) {
                 Column(modifier = Modifier.padding(14.dp).fillMaxWidth()) {
-                    Text("5. Blending Mode", color = Color.White, fontWeight = FontWeight.SemiBold)
+                    Text("6. Blending Mode", color = Color.White, fontWeight = FontWeight.SemiBold)
                     Spacer(modifier = Modifier.height(8.dp))
                     blendOptions.forEach { (mode, description) ->
                         Row(
@@ -326,7 +406,7 @@ fun WallpaperSettingsScreen() {
 }
 
 // ============================================================================
-// 2. REAL-TIME PREVIEW COMPOSABLE
+// 2. REAL-TIME PREVIEW COMPOSABLE (EXTENDED TRAIL & COMPOSITE FX ENGINE)
 // ============================================================================
 
 @Composable
@@ -335,7 +415,10 @@ fun LiveWallpaperPreviewSurface(
     photoReloadTrigger: Long,
     hue: Float,
     brightness: Float,
+    contrast: Float,
     opacity: Float,
+    invertColors: Boolean,
+    visualEffect: String,
     blendMode: String,
     fontSize: Float,
     density: Float,
@@ -349,7 +432,7 @@ fun LiveWallpaperPreviewSurface(
     var tick by remember { mutableLongStateOf(0L) }
     LaunchedEffect(Unit) {
         while (true) {
-            delay(33L) // ~30 FPS
+            delay(33L)
             tick++
         }
     }
@@ -361,40 +444,52 @@ fun LiveWallpaperPreviewSurface(
     var columns by remember { mutableIntStateOf(0) }
     var drops by remember { mutableStateOf(intArrayOf()) }
     var speeds by remember { mutableStateOf(intArrayOf()) }
+    var trailLengths by remember { mutableStateOf(intArrayOf()) }
     var activeColumns by remember { mutableStateOf(booleanArrayOf()) }
+
+    var previewBufferBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var previewBufferCanvas by remember { mutableStateOf<AndroidCanvas?>(null) }
 
     Canvas(modifier = modifier) {
         val w = size.width.toInt().coerceAtLeast(1)
         val h = size.height.toInt().coerceAtLeast(1)
 
         val colCount = (size.width / fontSize).toInt().coerceAtLeast(1)
-        if (columns != colCount || drops.size != colCount) {
+        if (columns != colCount || drops.size != colCount || previewBufferBitmap == null) {
             columns = colCount
-            drops = IntArray(columns) { Random.nextInt(-40, 0) }
+            drops = IntArray(columns) { Random.nextInt(-60, 0) }
             speeds = IntArray(columns) { Random.nextInt(1, 3) }
+            val minTrail = (15 + (density * 25)).toInt()
+            val maxTrail = (25 + (density * 45)).toInt()
+            trailLengths = IntArray(columns) { Random.nextInt(minTrail, maxTrail) }
             activeColumns = BooleanArray(columns) { Random.nextFloat() <= density }
+
+            previewBufferBitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            previewBufferCanvas = AndroidCanvas(previewBufferBitmap!!)
+            previewBufferCanvas?.drawColor(android.graphics.Color.BLACK)
         }
 
         val native = drawContext.canvas.nativeCanvas
+        val bufferCanvas = previewBufferCanvas ?: return@Canvas
+        val bufferBitmap = previewBufferBitmap ?: return@Canvas
 
-        // 1. Black Background
-        native.drawColor(android.graphics.Color.BLACK)
+        val fadeAlpha = (30 - (density * 18)).toInt().coerceIn(8, 32)
+        val trailFadePaint = Paint().apply {
+            color = android.graphics.Color.argb(fadeAlpha, 0, 0, 0)
+            style = Paint.Style.FILL
+        }
 
-        // 2. Draw Falling Text Streams
+        bufferCanvas.drawRect(0f, 0f, size.width, size.height, trailFadePaint)
+
         val primaryColor = android.graphics.Color.HSVToColor(
             floatArrayOf(hue, 1.0f, brightness.coerceIn(0f, 1f))
         )
         val headColor = android.graphics.Color.HSVToColor(
-            floatArrayOf(hue, 0.25f, (brightness * 1.25f).coerceIn(0f, 1f))
+            floatArrayOf(hue, 0.20f, (brightness * 1.35f).coerceIn(0f, 1f))
         )
-
-        val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            textSize = fontSize
-            typeface = Typeface.MONOSPACE
-            isFakeBoldText = true
-            color = primaryColor
-            setShadowLayer(8f, 0f, 0f, primaryColor)
-        }
+        val midTrailColor = android.graphics.Color.HSVToColor(
+            floatArrayOf(hue, 0.90f, (brightness * 0.75f).coerceIn(0f, 1f))
+        )
 
         val headPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             textSize = fontSize
@@ -404,28 +499,56 @@ fun LiveWallpaperPreviewSurface(
             setShadowLayer(14f, 0f, 0f, headColor)
         }
 
-        val saveId = native.saveLayer(0f, 0f, size.width, size.height, null)
+        val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            textSize = fontSize
+            typeface = Typeface.MONOSPACE
+            isFakeBoldText = true
+            color = primaryColor
+            setShadowLayer(8f, 0f, 0f, primaryColor)
+        }
 
+        val midPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            textSize = fontSize
+            typeface = Typeface.MONOSPACE
+            color = midTrailColor
+        }
+
+        // Cascading characters
         for (i in 0 until columns) {
             if (!activeColumns[i]) continue
 
             val x = i * fontSize
-            val y = drops[i] * fontSize
+            val headY = drops[i] * fontSize
 
-            val char = matrixChars[Random.nextInt(matrixChars.length)].toString()
-            native.drawText(char, x, y, headPaint)
+            val leadChar = matrixChars[Random.nextInt(matrixChars.length)].toString()
+            bufferCanvas.drawText(leadChar, x, headY, headPaint)
 
-            val trailChar = matrixChars[Random.nextInt(matrixChars.length)].toString()
-            native.drawText(trailChar, x, y - fontSize, textPaint)
+            val segmentSteps = (density * 5).toInt().coerceIn(2, 6)
+            for (step in 1..segmentSteps) {
+                val segY = headY - (step * fontSize)
+                if (segY > 0 && segY < size.height + fontSize) {
+                    val char = matrixChars[Random.nextInt(matrixChars.length)].toString()
+                    val p = if (step <= 2) textPaint else midPaint
+                    bufferCanvas.drawText(char, x, segY, p)
+                }
+            }
 
-            if (y > size.height && Random.nextFloat() > 0.95f) {
-                drops[i] = 0
-                activeColumns[i] = Random.nextFloat() <= density
+            if (headY - (trailLengths[i] * fontSize) > size.height) {
+                val respawnChance = 0.85f + (density * 0.14f)
+                if (Random.nextFloat() < respawnChance) {
+                    drops[i] = Random.nextInt(-15, 0)
+                    activeColumns[i] = Random.nextFloat() <= (density * 1.05f).coerceAtMost(1.0f)
+                }
             }
             drops[i] += speeds[i]
         }
 
-        // 3. Composite Photo Using Selected Blending Mode
+        // Composite layers
+        native.drawColor(android.graphics.Color.BLACK)
+        val saveId = native.saveLayer(0f, 0f, size.width, size.height, null)
+
+        native.drawBitmap(bufferBitmap, 0f, 0f, null)
+
         rawPhoto?.let { photo ->
             val scaledPhoto = ThumbnailUtilsCompat.centerCrop(photo, w, h)
             val pdMode = when (blendMode) {
@@ -439,7 +562,7 @@ fun LiveWallpaperPreviewSurface(
             val photoPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 xfermode = PorterDuffXfermode(pdMode)
                 alpha = (opacity * 255).toInt().coerceIn(0, 255)
-                colorFilter = createBrightnessAndHueFilter(brightness, hue)
+                colorFilter = createCompositeFilter(brightness, contrast, hue, invertColors, visualEffect)
             }
 
             if (pdMode == PorterDuff.Mode.SCREEN || pdMode == PorterDuff.Mode.ADD) {
@@ -466,7 +589,7 @@ private fun saveUriToInternalStorage(context: Context, uri: Uri) {
 }
 
 // ============================================================================
-// 3. LIVE WALLPAPER SERVICE ENGINE
+// 3. LIVE WALLPAPER SERVICE ENGINE WITH FULL EFFECTS PIPELINE
 // ============================================================================
 
 class MatrixWallpaperService : WallpaperService() {
@@ -480,20 +603,24 @@ class MatrixWallpaperService : WallpaperService() {
         private var surfaceWidth = 0
         private var surfaceHeight = 0
 
-        private var fontSize = 36f
-        private var density = 0.70f
+        private var fontSize = 32f
+        private var density = 0.85f
         private var columns = 0
         private var drops = IntArray(0)
         private var speeds = IntArray(0)
+        private var trailLengths = IntArray(0)
         private var activeCols = BooleanArray(0)
 
         private val matrixChars = "アイウエオカキクケコサシスセソタチツテトナニヌネノハヒフヘホマミムメモヤユヨラリルレロワヲン0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 
         private var hue = 120f
         private var brightness = 1.0f
+        private var contrast = 1.0f
         private var opacity = 0.85f
         private var blendMode = PorterDuff.Mode.MULTIPLY
         private var batteryShift = false
+        private var invertColors = false
+        private var visualEffect = "NONE"
         private var currentBatteryPct = 100f
 
         private var rawPhotoBitmap: Bitmap? = null
@@ -502,7 +629,6 @@ class MatrixWallpaperService : WallpaperService() {
         private var codeBufferCanvas: AndroidCanvas? = null
 
         private val trailFadePaint = Paint().apply {
-            color = android.graphics.Color.argb(38, 0, 0, 0)
             style = Paint.Style.FILL
         }
 
@@ -514,6 +640,10 @@ class MatrixWallpaperService : WallpaperService() {
         private val headTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             typeface = Typeface.MONOSPACE
             isFakeBoldText = true
+        }
+
+        private val midTrailPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            typeface = Typeface.MONOSPACE
         }
 
         private val photoBlendPaint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -575,10 +705,14 @@ class MatrixWallpaperService : WallpaperService() {
         }
 
         private fun rebuildGrid() {
-            if (surfaceWidth <= 0) return
+            if (surfaceWidth <= 0 || surfaceHeight <= 0) return
             columns = (surfaceWidth / fontSize).toInt().coerceAtLeast(1)
-            drops = IntArray(columns) { Random.nextInt(-50, 0) }
+            drops = IntArray(columns) { Random.nextInt(-60, 0) }
             speeds = IntArray(columns) { Random.nextInt(1, 3) }
+
+            val minTrail = (15 + (density * 25)).toInt()
+            val maxTrail = (25 + (density * 45)).toInt()
+            trailLengths = IntArray(columns) { Random.nextInt(minTrail, maxTrail) }
             activeCols = BooleanArray(columns) { Random.nextFloat() <= density }
 
             codeBufferBitmap = Bitmap.createBitmap(surfaceWidth, surfaceHeight, Bitmap.Config.ARGB_8888)
@@ -603,10 +737,13 @@ class MatrixWallpaperService : WallpaperService() {
         private fun loadPreferences() {
             hue = prefs.getFloat("hue", 120f)
             brightness = prefs.getFloat("brightness", 1.0f)
+            contrast = prefs.getFloat("contrast", 1.0f)
             opacity = prefs.getFloat("opacity", 0.85f)
-            fontSize = prefs.getFloat("font_size", 36f)
-            density = prefs.getFloat("density", 0.70f)
+            fontSize = prefs.getFloat("font_size", 32f)
+            density = prefs.getFloat("density", 0.85f)
             batteryShift = prefs.getBoolean("battery_shift", false)
+            invertColors = prefs.getBoolean("invert_colors", false)
+            visualEffect = prefs.getString("visual_effect", "NONE") ?: "NONE"
 
             val modeName = prefs.getString("blend_mode", "MULTIPLY") ?: "MULTIPLY"
             blendMode = when (modeName) {
@@ -619,6 +756,7 @@ class MatrixWallpaperService : WallpaperService() {
 
             textPaint.textSize = fontSize
             headTextPaint.textSize = fontSize
+            midTrailPaint.textSize = fontSize
             updatePaintColors()
         }
 
@@ -633,18 +771,28 @@ class MatrixWallpaperService : WallpaperService() {
                 floatArrayOf(activeHue, 1.0f, brightness.coerceIn(0f, 1f))
             )
             val leadHeadColor = android.graphics.Color.HSVToColor(
-                floatArrayOf(activeHue, 0.25f, (brightness * 1.25f).coerceIn(0f, 1f))
+                floatArrayOf(activeHue, 0.20f, (brightness * 1.35f).coerceIn(0f, 1f))
+            )
+            val midTrailColor = android.graphics.Color.HSVToColor(
+                floatArrayOf(activeHue, 0.90f, (brightness * 0.75f).coerceIn(0f, 1f))
             )
 
             textPaint.color = primaryColor
-            textPaint.setShadowLayer(12f, 0f, 0f, primaryColor)
+            textPaint.setShadowLayer(10f, 0f, 0f, primaryColor)
 
             headTextPaint.color = leadHeadColor
-            headTextPaint.setShadowLayer(18f, 0f, 0f, leadHeadColor)
+            headTextPaint.setShadowLayer(16f, 0f, 0f, leadHeadColor)
+
+            midTrailPaint.color = midTrailColor
+
+            val fadeAlpha = (30 - (density * 18)).toInt().coerceIn(8, 32)
+            trailFadePaint.color = android.graphics.Color.argb(fadeAlpha, 0, 0, 0)
 
             photoBlendPaint.xfermode = PorterDuffXfermode(blendMode)
             photoBlendPaint.alpha = (opacity * 255).toInt().coerceIn(0, 255)
-            photoBlendPaint.colorFilter = createBrightnessAndHueFilter(brightness, activeHue)
+            photoBlendPaint.colorFilter = createCompositeFilter(
+                brightness, contrast, activeHue, invertColors, visualEffect
+            )
         }
 
         private fun loadPhotoFromDisk() {
@@ -673,18 +821,28 @@ class MatrixWallpaperService : WallpaperService() {
                     for (i in 0 until columns) {
                         if (!activeCols[i]) continue
 
-                        val char = matrixChars[Random.nextInt(matrixChars.length)].toString()
                         val x = i * fontSize
-                        val y = drops[i] * fontSize
+                        val headY = drops[i] * fontSize
 
-                        codeBufferCanvas!!.drawText(char, x, y, headTextPaint)
+                        val char = matrixChars[Random.nextInt(matrixChars.length)].toString()
+                        codeBufferCanvas!!.drawText(char, x, headY, headTextPaint)
 
-                        val trailChar = matrixChars[Random.nextInt(matrixChars.length)].toString()
-                        codeBufferCanvas!!.drawText(trailChar, x, y - fontSize, textPaint)
+                        val segmentSteps = (density * 5).toInt().coerceIn(2, 6)
+                        for (step in 1..segmentSteps) {
+                            val segY = headY - (step * fontSize)
+                            if (segY > 0 && segY < surfaceHeight + fontSize) {
+                                val trailChar = matrixChars[Random.nextInt(matrixChars.length)].toString()
+                                val paint = if (step <= 2) textPaint else midTrailPaint
+                                codeBufferCanvas!!.drawText(trailChar, x, segY, paint)
+                            }
+                        }
 
-                        if (y > surfaceHeight && Random.nextFloat() > 0.95f) {
-                            drops[i] = 0
-                            activeCols[i] = Random.nextFloat() <= density
+                        if (headY - (trailLengths[i] * fontSize) > surfaceHeight) {
+                            val respawnChance = 0.85f + (density * 0.14f)
+                            if (Random.nextFloat() < respawnChance) {
+                                drops[i] = Random.nextInt(-15, 0)
+                                activeCols[i] = Random.nextFloat() <= (density * 1.05f).coerceAtMost(1.0f)
+                            }
                         }
                         drops[i] += speeds[i]
                     }
@@ -717,13 +875,78 @@ class MatrixWallpaperService : WallpaperService() {
 }
 
 // ============================================================================
-// 4. COLOR FILTER & BITMAP HELPERS
+// 4. COMPOSITE COLOR FILTER (BRIGHTNESS, CONTRAST, INVERT, HUE & SPECIAL FX)
 // ============================================================================
 
-fun createBrightnessAndHueFilter(brightnessScale: Float, hueDegrees: Float): ColorMatrixColorFilter {
-    val matrix = ColorMatrix()
-    matrix.setScale(brightnessScale, brightnessScale, brightnessScale, 1f)
+fun createCompositeFilter(
+    brightness: Float,
+    contrast: Float,
+    hueDegrees: Float,
+    invert: Boolean,
+    effect: String
+): ColorMatrixColorFilter {
+    val resultMatrix = ColorMatrix()
 
+    // 1. Contrast & Brightness Adjustment
+    // Formula: C * (pixel - 128) + 128 + B
+    val scale = contrast
+    val translate = (1f - scale) * 128f + ((brightness - 1.0f) * 255f)
+    val contrastMatrix = ColorMatrix(
+        floatArrayOf(
+            scale, 0f, 0f, 0f, translate,
+            0f, scale, 0f, 0f, translate,
+            0f, 0f, scale, 0f, translate,
+            0f, 0f, 0f, 1f, 0f
+        )
+    )
+    resultMatrix.postConcat(contrastMatrix)
+
+    // 2. Color Inversion
+    if (invert) {
+        val invertMatrix = ColorMatrix(
+            floatArrayOf(
+                -1f,  0f,  0f, 0f, 255f,
+                 0f, -1f,  0f, 0f, 255f,
+                 0f,  0f, -1f, 0f, 255f,
+                 0f,  0f,  0f, 1f,   0f
+            )
+        )
+        resultMatrix.postConcat(invertMatrix)
+    }
+
+    // 3. Special Visual Effects
+    when (effect) {
+        "MONOCHROME" -> {
+            val grayMatrix = ColorMatrix()
+            grayMatrix.setSaturation(0f)
+            resultMatrix.postConcat(grayMatrix)
+        }
+        "SOLARIZE" -> {
+            // High-gain Cyberpunk Solarize / Edge highlight
+            val solarMatrix = ColorMatrix(
+                floatArrayOf(
+                    1.6f, -0.4f, -0.4f, 0f, -30f,
+                    -0.4f, 1.6f, -0.4f, 0f, -30f,
+                    -0.4f, -0.4f, 1.8f, 0f, -30f,
+                    0f, 0f, 0f, 1f, 0f
+                )
+            )
+            resultMatrix.postConcat(solarMatrix)
+        }
+        "SEPIA" -> {
+            val sepiaMatrix = ColorMatrix(
+                floatArrayOf(
+                    0.393f, 0.769f, 0.189f, 0f, 0f,
+                    0.349f, 0.686f, 0.168f, 0f, 0f,
+                    0.272f, 0.534f, 0.131f, 0f, 0f,
+                    0f, 0f, 0f, 1f, 0f
+                )
+            )
+            resultMatrix.postConcat(sepiaMatrix)
+        }
+    }
+
+    // 4. Subtle Hue Rotation towards Glyph Hue (25% strength)
     val rad = Math.toRadians((hueDegrees - 120f).toDouble() * 0.25)
     val cosVal = cos(rad).toFloat()
     val sinVal = sin(rad).toFloat()
@@ -739,8 +962,9 @@ fun createBrightnessAndHueFilter(brightnessScale: Float, hueDegrees: Float): Col
             0f, 0f, 0f, 1f, 0f
         )
     )
-    matrix.postConcat(hueMatrix)
-    return ColorMatrixColorFilter(matrix)
+    resultMatrix.postConcat(hueMatrix)
+
+    return ColorMatrixColorFilter(resultMatrix)
 }
 
 object ThumbnailUtilsCompat {
