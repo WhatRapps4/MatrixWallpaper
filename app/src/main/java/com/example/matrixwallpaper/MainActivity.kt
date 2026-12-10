@@ -70,14 +70,14 @@ fun WallpaperSettingsScreen() {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("matrix_prefs", Context.MODE_PRIVATE) }
 
-    // User Config State
+    // User Config State: Default density is 0.25f (25%), calibrated so 100% produces total construct saturation
     var hue by remember { mutableFloatStateOf(prefs.getFloat("hue", 120f)) }
     var brightness by remember { mutableFloatStateOf(prefs.getFloat("brightness", 1.0f)) }
     var contrast by remember { mutableFloatStateOf(prefs.getFloat("contrast", 1.0f)) }
     var opacity by remember { mutableFloatStateOf(prefs.getFloat("opacity", 0.85f)) }
     var blendMode by remember { mutableStateOf(prefs.getString("blend_mode", "MULTIPLY") ?: "MULTIPLY") }
-    var fontSizeVal by remember { mutableFloatStateOf(prefs.getFloat("font_size", 32f)) }
-    var densityVal by remember { mutableFloatStateOf(prefs.getFloat("density", 0.85f)) }
+    var fontSizeVal by remember { mutableFloatStateOf(prefs.getFloat("font_size", 30f)) }
+    var densityVal by remember { mutableFloatStateOf(prefs.getFloat("density", 0.25f)) }
     var batteryColorShift by remember { mutableStateOf(prefs.getBoolean("battery_shift", false)) }
     var invertColors by remember { mutableStateOf(prefs.getBoolean("invert_colors", false)) }
     var visualEffect by remember { mutableStateOf(prefs.getString("visual_effect", "NONE") ?: "NONE") }
@@ -212,9 +212,10 @@ fun WallpaperSettingsScreen() {
                     )
 
                     val coverageLabel = when {
-                        densityVal >= 0.85f -> "Full Wallpaper Coverage (Image Fully Structured by Rain)"
-                        densityVal >= 0.55f -> "Balanced Digital Streams"
-                        else -> "Sparse Code Rain (Minimal Image Silhouette)"
+                        densityVal >= 0.75f -> "Extreme Digital Construct (Full Saturation & Infinite Rain)"
+                        densityVal >= 0.45f -> "High Density Construct (Deep Image Structuring)"
+                        densityVal >= 0.20f -> "Balanced Classic Rain (Baseline Coverage at 25%)"
+                        else -> "Minimal Sparse Streams"
                     }
 
                     Text("Stream Density & Screen Coverage: ${(densityVal * 100).toInt()}%", color = Color.LightGray, fontSize = 13.sp)
@@ -225,7 +226,7 @@ fun WallpaperSettingsScreen() {
                             densityVal = it
                             prefs.edit().putFloat("density", it).apply()
                         },
-                        valueRange = 0.20f..1.0f
+                        valueRange = 0.05f..1.0f
                     )
                 }
             }
@@ -459,10 +460,13 @@ fun LiveWallpaperPreviewSurface(
             columns = colCount
             drops = IntArray(columns) { Random.nextInt(-60, 0) }
             speeds = IntArray(columns) { Random.nextInt(1, 3) }
-            val minTrail = (15 + (density * 25)).toInt()
-            val maxTrail = (25 + (density * 45)).toInt()
+
+            // Density scaling: 25% matches classic baseline, while 100% extends trails up to 95 characters
+            val effectiveDensity = (density / 0.25f).coerceIn(0.2f, 4.0f)
+            val minTrail = (12 + (effectiveDensity * 12)).toInt()
+            val maxTrail = (22 + (effectiveDensity * 20)).toInt()
             trailLengths = IntArray(columns) { Random.nextInt(minTrail, maxTrail) }
-            activeColumns = BooleanArray(columns) { Random.nextFloat() <= density }
+            activeColumns = BooleanArray(columns) { Random.nextFloat() <= (density * 1.5f).coerceAtMost(1.0f) }
 
             previewBufferBitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
             previewBufferCanvas = AndroidCanvas(previewBufferBitmap!!)
@@ -473,7 +477,8 @@ fun LiveWallpaperPreviewSurface(
         val bufferCanvas = previewBufferCanvas ?: return@Canvas
         val bufferBitmap = previewBufferBitmap ?: return@Canvas
 
-        val fadeAlpha = (30 - (density * 18)).toInt().coerceIn(8, 32)
+        // Fade Alpha: at 25% fade is ~24, at 100% fade drops to 4-6 so characters linger indefinitely
+        val fadeAlpha = (28 - (density * 24)).toInt().coerceIn(4, 32)
         val trailFadePaint = Paint().apply {
             color = android.graphics.Color.argb(fadeAlpha, 0, 0, 0)
             style = Paint.Style.FILL
@@ -513,7 +518,9 @@ fun LiveWallpaperPreviewSurface(
             color = midTrailColor
         }
 
-        // Cascading characters
+        // Cascading characters: segment steps scale with density up to 10 simultaneous tail glyphs per stream
+        val segmentSteps = (2 + (density * 8)).toInt().coerceIn(2, 10)
+
         for (i in 0 until columns) {
             if (!activeColumns[i]) continue
 
@@ -523,7 +530,6 @@ fun LiveWallpaperPreviewSurface(
             val leadChar = matrixChars[Random.nextInt(matrixChars.length)].toString()
             bufferCanvas.drawText(leadChar, x, headY, headPaint)
 
-            val segmentSteps = (density * 5).toInt().coerceIn(2, 6)
             for (step in 1..segmentSteps) {
                 val segY = headY - (step * fontSize)
                 if (segY > 0 && segY < size.height + fontSize) {
@@ -534,10 +540,10 @@ fun LiveWallpaperPreviewSurface(
             }
 
             if (headY - (trailLengths[i] * fontSize) > size.height) {
-                val respawnChance = 0.85f + (density * 0.14f)
+                val respawnChance = 0.70f + (density * 0.29f)
                 if (Random.nextFloat() < respawnChance) {
                     drops[i] = Random.nextInt(-15, 0)
-                    activeColumns[i] = Random.nextFloat() <= (density * 1.05f).coerceAtMost(1.0f)
+                    activeColumns[i] = Random.nextFloat() <= (density * 1.8f).coerceAtMost(1.0f)
                 }
             }
             drops[i] += speeds[i]
@@ -589,7 +595,7 @@ private fun saveUriToInternalStorage(context: Context, uri: Uri) {
 }
 
 // ============================================================================
-// 3. LIVE WALLPAPER SERVICE ENGINE WITH FULL EFFECTS PIPELINE
+// 3. LIVE WALLPAPER SERVICE ENGINE WITH CALIBRATED DENSITY
 // ============================================================================
 
 class MatrixWallpaperService : WallpaperService() {
@@ -603,8 +609,8 @@ class MatrixWallpaperService : WallpaperService() {
         private var surfaceWidth = 0
         private var surfaceHeight = 0
 
-        private var fontSize = 32f
-        private var density = 0.85f
+        private var fontSize = 30f
+        private var density = 0.25f
         private var columns = 0
         private var drops = IntArray(0)
         private var speeds = IntArray(0)
@@ -710,10 +716,11 @@ class MatrixWallpaperService : WallpaperService() {
             drops = IntArray(columns) { Random.nextInt(-60, 0) }
             speeds = IntArray(columns) { Random.nextInt(1, 3) }
 
-            val minTrail = (15 + (density * 25)).toInt()
-            val maxTrail = (25 + (density * 45)).toInt()
+            val effectiveDensity = (density / 0.25f).coerceIn(0.2f, 4.0f)
+            val minTrail = (12 + (effectiveDensity * 12)).toInt()
+            val maxTrail = (22 + (effectiveDensity * 20)).toInt()
             trailLengths = IntArray(columns) { Random.nextInt(minTrail, maxTrail) }
-            activeCols = BooleanArray(columns) { Random.nextFloat() <= density }
+            activeCols = BooleanArray(columns) { Random.nextFloat() <= (density * 1.5f).coerceAtMost(1.0f) }
 
             codeBufferBitmap = Bitmap.createBitmap(surfaceWidth, surfaceHeight, Bitmap.Config.ARGB_8888)
             codeBufferCanvas = AndroidCanvas(codeBufferBitmap!!)
@@ -739,8 +746,8 @@ class MatrixWallpaperService : WallpaperService() {
             brightness = prefs.getFloat("brightness", 1.0f)
             contrast = prefs.getFloat("contrast", 1.0f)
             opacity = prefs.getFloat("opacity", 0.85f)
-            fontSize = prefs.getFloat("font_size", 32f)
-            density = prefs.getFloat("density", 0.85f)
+            fontSize = prefs.getFloat("font_size", 30f)
+            density = prefs.getFloat("density", 0.25f)
             batteryShift = prefs.getBoolean("battery_shift", false)
             invertColors = prefs.getBoolean("invert_colors", false)
             visualEffect = prefs.getString("visual_effect", "NONE") ?: "NONE"
@@ -785,7 +792,7 @@ class MatrixWallpaperService : WallpaperService() {
 
             midTrailPaint.color = midTrailColor
 
-            val fadeAlpha = (30 - (density * 18)).toInt().coerceIn(8, 32)
+            val fadeAlpha = (28 - (density * 24)).toInt().coerceIn(4, 32)
             trailFadePaint.color = android.graphics.Color.argb(fadeAlpha, 0, 0, 0)
 
             photoBlendPaint.xfermode = PorterDuffXfermode(blendMode)
@@ -818,6 +825,8 @@ class MatrixWallpaperService : WallpaperService() {
                         0f, 0f, surfaceWidth.toFloat(), surfaceHeight.toFloat(), trailFadePaint
                     )
 
+                    val segmentSteps = (2 + (density * 8)).toInt().coerceIn(2, 10)
+
                     for (i in 0 until columns) {
                         if (!activeCols[i]) continue
 
@@ -827,7 +836,6 @@ class MatrixWallpaperService : WallpaperService() {
                         val char = matrixChars[Random.nextInt(matrixChars.length)].toString()
                         codeBufferCanvas!!.drawText(char, x, headY, headTextPaint)
 
-                        val segmentSteps = (density * 5).toInt().coerceIn(2, 6)
                         for (step in 1..segmentSteps) {
                             val segY = headY - (step * fontSize)
                             if (segY > 0 && segY < surfaceHeight + fontSize) {
@@ -838,10 +846,10 @@ class MatrixWallpaperService : WallpaperService() {
                         }
 
                         if (headY - (trailLengths[i] * fontSize) > surfaceHeight) {
-                            val respawnChance = 0.85f + (density * 0.14f)
+                            val respawnChance = 0.70f + (density * 0.29f)
                             if (Random.nextFloat() < respawnChance) {
                                 drops[i] = Random.nextInt(-15, 0)
-                                activeCols[i] = Random.nextFloat() <= (density * 1.05f).coerceAtMost(1.0f)
+                                activeCols[i] = Random.nextFloat() <= (density * 1.8f).coerceAtMost(1.0f)
                             }
                         }
                         drops[i] += speeds[i]
@@ -922,7 +930,6 @@ fun createCompositeFilter(
             resultMatrix.postConcat(grayMatrix)
         }
         "SOLARIZE" -> {
-            // High-gain Cyberpunk Solarize / Edge highlight
             val solarMatrix = ColorMatrix(
                 floatArrayOf(
                     1.6f, -0.4f, -0.4f, 0f, -30f,
