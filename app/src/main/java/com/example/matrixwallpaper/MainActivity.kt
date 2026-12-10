@@ -27,7 +27,6 @@ import android.view.SurfaceHolder
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
-import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -133,8 +132,11 @@ fun WallpaperSettingsScreen() {
     var photoSelected by remember { mutableStateOf(File(context.filesDir, "user_photo.jpg").exists()) }
     var photoReloadTrigger by remember { mutableLongStateOf(System.currentTimeMillis()) }
 
+    // Universal Photo Picker: Uses GetContent("image/*") which opens the full system picker,
+    // allowing selection from third-party gallery apps (QuickPic, Samsung Gallery, Google Photos),
+    // cloud drives, and internal folders without restriction.
     val photoPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia()
+        contract = ActivityResultContracts.GetContent()
     ) { uri: Uri? ->
         uri?.let {
             saveUriToInternalStorage(context, it)
@@ -208,20 +210,23 @@ fun WallpaperSettingsScreen() {
                 fontWeight = FontWeight.Bold
             )
 
-            // 1. Photo Picker
+            // 1. Photo Picker (Full Gallery & System Access)
             Card(colors = CardDefaults.cardColors(containerColor = Color(0xCC161616))) {
                 Column(modifier = Modifier.padding(14.dp).fillMaxWidth()) {
                     Text("1. Background Photo", color = Color.White, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        "Opens all galleries, Google Photos, SD cards, and file managers",
+                        color = Color.Gray,
+                        fontSize = 11.sp
+                    )
                     Spacer(modifier = Modifier.height(8.dp))
                     Button(
                         onClick = {
-                            photoPickerLauncher.launch(
-                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                            )
+                            photoPickerLauncher.launch("image/*")
                         },
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text(if (photoSelected) "Change Photo" else "Pick Photo from Gallery", color = Color.Black)
+                        Text(if (photoSelected) "Change Photo (Choose Any Gallery)" else "Pick Photo from Any Gallery", color = Color.Black)
                     }
                 }
             }
@@ -481,7 +486,7 @@ fun LiveWallpaperPreviewSurface(
     charSetKey: String,
     modifier: Modifier = Modifier
 ) {
-    // 1. Raw photo loading memoized strictly on disk change
+    // Raw photo loading memoized strictly on disk change
     val rawPhoto = remember(photoReloadTrigger) {
         val file = File(context.filesDir, "user_photo.jpg")
         if (file.exists()) BitmapFactory.decodeFile(file.absolutePath) else null
@@ -671,12 +676,20 @@ fun LiveWallpaperPreviewSurface(
     }
 }
 
+/**
+ * Robust URI reader that handles content providers, cloud drives, and third-party galleries
+ * by streaming directly into internal app storage.
+ */
 private fun saveUriToInternalStorage(context: Context, uri: Uri) {
-    context.contentResolver.openInputStream(uri)?.use { input ->
-        val outFile = File(context.filesDir, "user_photo.jpg")
-        FileOutputStream(outFile).use { output ->
-            input.copyTo(output)
+    try {
+        context.contentResolver.openInputStream(uri)?.use { input ->
+            val outFile = File(context.filesDir, "user_photo.jpg")
+            FileOutputStream(outFile).use { output ->
+                input.copyTo(output)
+            }
         }
+    } catch (e: Exception) {
+        e.printStackTrace()
     }
 }
 
