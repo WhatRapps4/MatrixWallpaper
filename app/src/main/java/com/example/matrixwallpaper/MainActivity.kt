@@ -18,7 +18,6 @@ import android.graphics.PorterDuffXfermode
 import android.graphics.Typeface
 import android.net.Uri
 import android.os.BatteryManager
-import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -132,9 +131,7 @@ fun WallpaperSettingsScreen() {
     var photoSelected by remember { mutableStateOf(File(context.filesDir, "user_photo.jpg").exists()) }
     var photoReloadTrigger by remember { mutableLongStateOf(System.currentTimeMillis()) }
 
-    // Universal Photo Picker: Uses GetContent("image/*") which opens the full system picker,
-    // allowing selection from third-party gallery apps (QuickPic, Samsung Gallery, Google Photos),
-    // cloud drives, and internal folders without restriction.
+    // Universal Photo Picker: Allows opening all galleries, Google Photos, SD card, etc.
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent()
     ) { uri: Uri? ->
@@ -210,7 +207,7 @@ fun WallpaperSettingsScreen() {
                 fontWeight = FontWeight.Bold
             )
 
-            // 1. Photo Picker (Full Gallery & System Access)
+            // 1. Photo Picker
             Card(colors = CardDefaults.cardColors(containerColor = Color(0xCC161616))) {
                 Column(modifier = Modifier.padding(14.dp).fillMaxWidth()) {
                     Text("1. Background Photo", color = Color.White, fontWeight = FontWeight.SemiBold)
@@ -467,7 +464,7 @@ fun WallpaperSettingsScreen() {
 }
 
 // ============================================================================
-// 2. REAL-TIME PREVIEW COMPOSABLE (OPTIMIZED ZERO-ALLOCATION LOOP)
+// 2. REAL-TIME PREVIEW COMPOSABLE
 // ============================================================================
 
 @Composable
@@ -486,7 +483,6 @@ fun LiveWallpaperPreviewSurface(
     charSetKey: String,
     modifier: Modifier = Modifier
 ) {
-    // Raw photo loading memoized strictly on disk change
     val rawPhoto = remember(photoReloadTrigger) {
         val file = File(context.filesDir, "user_photo.jpg")
         if (file.exists()) BitmapFactory.decodeFile(file.absolutePath) else null
@@ -504,95 +500,20 @@ fun LiveWallpaperPreviewSurface(
         CharacterSets.getChars(charSetKey)
     }
 
-    // Grid states
-    var surfaceW by remember { mutableIntStateOf(0) }
-    var surfaceH by remember { mutableIntStateOf(0) }
     var columns by remember { mutableIntStateOf(0) }
     var drops by remember { mutableStateOf(intArrayOf()) }
     var speeds by remember { mutableStateOf(intArrayOf()) }
     var trailLengths by remember { mutableStateOf(intArrayOf()) }
     var activeColumns by remember { mutableStateOf(booleanArrayOf()) }
-    var lastLeadChars by remember { mutableStateOf(charArrayOf()) }
+    var lastLeadChars by remember { mutableStateOf(listOf<String>()) }
     var hasLeadChar by remember { mutableStateOf(booleanArrayOf()) }
 
     var previewBufferBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var previewBufferCanvas by remember { mutableStateOf<AndroidCanvas?>(null) }
-    var cachedScaledPhoto by remember { mutableStateOf<Bitmap?>(null) }
-
-    // Persistent Paints & Filters (Zero allocation in onDraw)
-    val trailFadePaint = remember {
-        Paint().apply { style = Paint.Style.FILL }
-    }
-    val headPaint = remember {
-        Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            typeface = Typeface.MONOSPACE
-            isFakeBoldText = true
-        }
-    }
-    val textPaint = remember {
-        Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            typeface = Typeface.MONOSPACE
-            isFakeBoldText = true
-        }
-    }
-    val photoPaint = remember { Paint(Paint.ANTI_ALIAS_FLAG) }
-    val basePaint = remember { Paint(Paint.ANTI_ALIAS_FLAG) }
-
-    // Update paint colors when visual inputs mutate
-    LaunchedEffect(hue, brightness, density, blendMode, opacity, contrast, invertColors, visualEffect, fontSize) {
-        val fadeAlpha = (28 - (density * 24)).toInt().coerceIn(4, 32)
-        trailFadePaint.color = android.graphics.Color.argb(fadeAlpha, 0, 0, 0)
-
-        val primaryColor = android.graphics.Color.HSVToColor(
-            floatArrayOf(hue, 1.0f, brightness.coerceIn(0f, 1f))
-        )
-        val headColor = android.graphics.Color.HSVToColor(
-            floatArrayOf(hue, 0.20f, (brightness * 1.35f).coerceIn(0f, 1f))
-        )
-
-        headPaint.textSize = fontSize
-        headPaint.color = headColor
-        headPaint.setShadowLayer(14f, 0f, 0f, headColor)
-
-        textPaint.textSize = fontSize
-        textPaint.color = primaryColor
-        textPaint.setShadowLayer(8f, 0f, 0f, primaryColor)
-
-        val pdMode = when (blendMode) {
-            "SCREEN" -> PorterDuff.Mode.SCREEN
-            "OVERLAY" -> PorterDuff.Mode.OVERLAY
-            "ADD" -> PorterDuff.Mode.ADD
-            "SRC_ATOP" -> PorterDuff.Mode.SRC_ATOP
-            else -> PorterDuff.Mode.MULTIPLY
-        }
-
-        val filter = createCompositeFilter(brightness, contrast, hue, invertColors, visualEffect)
-        photoPaint.xfermode = PorterDuffXfermode(pdMode)
-        photoPaint.alpha = (opacity * 255).toInt().coerceIn(0, 255)
-        photoPaint.colorFilter = filter
-
-        basePaint.alpha = (opacity * 100).toInt()
-        basePaint.colorFilter = filter
-    }
-
-    // Re-cache scaled photo strictly when dimensions or image updates
-    LaunchedEffect(rawPhoto, surfaceW, surfaceH) {
-        val photo = rawPhoto
-        if (photo != null && surfaceW > 0 && surfaceH > 0) {
-            cachedScaledPhoto = ThumbnailUtilsCompat.centerCrop(photo, surfaceW, surfaceH)
-        } else {
-            cachedScaledPhoto = null
-        }
-    }
 
     Canvas(modifier = modifier) {
         val w = size.width.toInt().coerceAtLeast(1)
         val h = size.height.toInt().coerceAtLeast(1)
-
-        if (surfaceW != w || surfaceH != h) {
-            surfaceW = w
-            surfaceH = h
-        }
 
         val colCount = (size.width / fontSize).toInt().coerceAtLeast(1)
         if (columns != colCount || drops.size != colCount || previewBufferBitmap == null) {
@@ -605,7 +526,7 @@ fun LiveWallpaperPreviewSurface(
             val maxTrail = (22 + (effectiveDensity * 20)).toInt()
             trailLengths = IntArray(columns) { Random.nextInt(minTrail, maxTrail) }
             activeColumns = BooleanArray(columns) { Random.nextFloat() <= (density * 1.5f).coerceAtMost(1.0f) }
-            lastLeadChars = CharArray(columns) { ' ' }
+            lastLeadChars = List(columns) { " " }
             hasLeadChar = BooleanArray(columns) { false }
 
             previewBufferBitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
@@ -617,12 +538,39 @@ fun LiveWallpaperPreviewSurface(
         val bufferCanvas = previewBufferCanvas ?: return@Canvas
         val bufferBitmap = previewBufferBitmap ?: return@Canvas
 
-        // Wash buffer with trailing fade
+        val fadeAlpha = (28 - (density * 24)).toInt().coerceIn(4, 32)
+        val trailFadePaint = Paint().apply {
+            color = android.graphics.Color.argb(fadeAlpha, 0, 0, 0)
+            style = Paint.Style.FILL
+        }
+
+        val primaryColor = android.graphics.Color.HSVToColor(
+            floatArrayOf(hue, 1.0f, brightness.coerceIn(0f, 1f))
+        )
+        val headColor = android.graphics.Color.HSVToColor(
+            floatArrayOf(hue, 0.20f, (brightness * 1.35f).coerceIn(0f, 1f))
+        )
+
+        val headPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            textSize = fontSize
+            color = headColor
+            typeface = Typeface.MONOSPACE
+            isFakeBoldText = true
+            setShadowLayer(14f, 0f, 0f, headColor)
+        }
+
+        val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            textSize = fontSize
+            color = primaryColor
+            typeface = Typeface.MONOSPACE
+            isFakeBoldText = true
+            setShadowLayer(8f, 0f, 0f, primaryColor)
+        }
+
         bufferCanvas.drawRect(0f, 0f, size.width, size.height, trailFadePaint)
 
-        // Draw glyph streams without object allocations
+        val updatedLastChars = lastLeadChars.toMutableList()
         val charsLen = activeChars.length
-        val charArrayBuffer = CharArray(1)
 
         for (i in 0 until columns) {
             if (!activeColumns[i]) continue
@@ -631,23 +579,22 @@ fun LiveWallpaperPreviewSurface(
             val currentHeadY = drops[i] * fontSize
             val stepDist = speeds[i]
 
-            // 1. Permanently freeze previous head position into static trail
+            // 1. Draw persistent trailing frozen glyph
             if (hasLeadChar[i]) {
-                charArrayBuffer[0] = lastLeadChars[i]
+                val trailChar = updatedLastChars[i]
                 for (s in 1..stepDist) {
                     val frozenY = currentHeadY - (s * fontSize)
                     if (frozenY > 0 && frozenY < size.height + fontSize) {
-                        bufferCanvas.drawText(charArrayBuffer, 0, 1, x, frozenY, textPaint)
+                        bufferCanvas.drawText(trailChar, x, frozenY, textPaint)
                     }
                 }
             }
 
-            // 2. Select randomized new lead char directly into primitive array
-            val newChar = activeChars[Random.nextInt(charsLen)]
-            lastLeadChars[i] = newChar
+            // 2. Select randomized new lead character
+            val newChar = activeChars[Random.nextInt(charsLen)].toString()
+            updatedLastChars[i] = newChar
             hasLeadChar[i] = true
-            charArrayBuffer[0] = newChar
-            bufferCanvas.drawText(charArrayBuffer, 0, 1, x, currentHeadY, headPaint)
+            bufferCanvas.drawText(newChar, x, currentHeadY, headPaint)
 
             if (currentHeadY - (trailLengths[i] * fontSize) > size.height) {
                 val respawnChance = 0.70f + (density * 0.29f)
@@ -659,17 +606,37 @@ fun LiveWallpaperPreviewSurface(
             }
             drops[i] += speeds[i]
         }
+        lastLeadChars = updatedLastChars
 
         native.drawColor(android.graphics.Color.BLACK)
         val saveId = native.saveLayer(0f, 0f, size.width, size.height, null)
 
         native.drawBitmap(bufferBitmap, 0f, 0f, null)
 
-        cachedScaledPhoto?.let { photo ->
-            if (blendMode == "SCREEN" || blendMode == "ADD") {
-                native.drawBitmap(photo, 0f, 0f, basePaint)
+        rawPhoto?.let { photo ->
+            val scaledPhoto = ThumbnailUtilsCompat.centerCrop(photo, w, h)
+            val pdMode = when (blendMode) {
+                "SCREEN" -> PorterDuff.Mode.SCREEN
+                "OVERLAY" -> PorterDuff.Mode.OVERLAY
+                "ADD" -> PorterDuff.Mode.ADD
+                "SRC_ATOP" -> PorterDuff.Mode.SRC_ATOP
+                else -> PorterDuff.Mode.MULTIPLY
             }
-            native.drawBitmap(photo, 0f, 0f, photoPaint)
+
+            val photoPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                xfermode = PorterDuffXfermode(pdMode)
+                alpha = (opacity * 255).toInt().coerceIn(0, 255)
+                colorFilter = createCompositeFilter(brightness, contrast, hue, invertColors, visualEffect)
+            }
+
+            if (blendMode == "SCREEN" || blendMode == "ADD") {
+                val basePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    alpha = (opacity * 100).toInt()
+                    colorFilter = photoPaint.colorFilter
+                }
+                native.drawBitmap(scaledPhoto, 0f, 0f, basePaint)
+            }
+            native.drawBitmap(scaledPhoto, 0f, 0f, photoPaint)
         }
 
         native.restoreToCount(saveId)
@@ -677,8 +644,8 @@ fun LiveWallpaperPreviewSurface(
 }
 
 /**
- * Robust URI reader that handles content providers, cloud drives, and third-party galleries
- * by streaming directly into internal app storage.
+ * Reads user-selected URIs from all galleries and document providers
+ * and copies into local private app storage.
  */
 private fun saveUriToInternalStorage(context: Context, uri: Uri) {
     try {
@@ -694,7 +661,7 @@ private fun saveUriToInternalStorage(context: Context, uri: Uri) {
 }
 
 // ============================================================================
-// 3. LIVE WALLPAPER SERVICE ENGINE (HARDWARE ACCELERATION & ZERO-ALLOCATION)
+// 3. LIVE WALLPAPER SERVICE ENGINE
 // ============================================================================
 
 class MatrixWallpaperService : WallpaperService() {
@@ -718,9 +685,8 @@ class MatrixWallpaperService : WallpaperService() {
         private var speeds = IntArray(0)
         private var trailLengths = IntArray(0)
         private var activeCols = BooleanArray(0)
-        private var lastLeadChars = CharArray(0)
+        private var lastLeadChars = mutableListOf<String>()
         private var hasLeadChar = BooleanArray(0)
-        private val singleCharBuffer = CharArray(1)
 
         private var hue = 120f
         private var brightness = 1.0f
@@ -731,7 +697,6 @@ class MatrixWallpaperService : WallpaperService() {
         private var invertColors = false
         private var visualEffect = "NONE"
         private var currentBatteryPct = 100f
-        private var frameIntervalMs = 33L // Adaptive 30 FPS or 20 FPS on low battery
 
         private var rawPhotoBitmap: Bitmap? = null
         private var scaledPhotoBitmap: Bitmap? = null
@@ -756,8 +721,6 @@ class MatrixWallpaperService : WallpaperService() {
                 val scale = intent?.getIntExtra(BatteryManager.EXTRA_SCALE, -1) ?: -1
                 if (level >= 0 && scale > 0) {
                     currentBatteryPct = (level.toFloat() / scale.toFloat()) * 100f
-                    // Adaptive frame rate: throttle to 20 FPS if battery <= 20%
-                    frameIntervalMs = if (currentBatteryPct <= 20f) 50L else 33L
                     if (batteryShift) {
                         updatePaintColors()
                     }
@@ -769,7 +732,7 @@ class MatrixWallpaperService : WallpaperService() {
             override fun run() {
                 drawFrame()
                 if (isVisible) {
-                    handler.postDelayed(this, frameIntervalMs)
+                    handler.postDelayed(this, 33L)
                 }
             }
         }
@@ -819,7 +782,7 @@ class MatrixWallpaperService : WallpaperService() {
             val maxTrail = (22 + (effectiveDensity * 20)).toInt()
             trailLengths = IntArray(columns) { Random.nextInt(minTrail, maxTrail) }
             activeCols = BooleanArray(columns) { Random.nextFloat() <= (density * 1.5f).coerceAtMost(1.0f) }
-            lastLeadChars = CharArray(columns) { ' ' }
+            lastLeadChars = MutableList(columns) { " " }
             hasLeadChar = BooleanArray(columns) { false }
 
             codeBufferBitmap = Bitmap.createBitmap(surfaceWidth, surfaceHeight, Bitmap.Config.ARGB_8888)
@@ -920,16 +883,7 @@ class MatrixWallpaperService : WallpaperService() {
             val holder = surfaceHolder
             var canvas: AndroidCanvas? = null
             try {
-                // Hardware-accelerated canvas on API 26+, fallback to lockCanvas
-                canvas = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    try {
-                        holder.lockHardwareCanvas()
-                    } catch (_: Exception) {
-                        holder.lockCanvas()
-                    }
-                } else {
-                    holder.lockCanvas()
-                }
+                canvas = holder.lockCanvas()
 
                 val buffer = codeBufferCanvas
                 val bufferBmp = codeBufferBitmap
@@ -948,21 +902,20 @@ class MatrixWallpaperService : WallpaperService() {
 
                         // 1. Permanently freeze previous head positions into static trail glyphs
                         if (hasLeadChar[i]) {
-                            singleCharBuffer[0] = lastLeadChars[i]
+                            val trailChar = lastLeadChars[i]
                             for (s in 1..stepDist) {
                                 val frozenY = currentHeadY - (s * fontSize)
                                 if (frozenY > 0 && frozenY < surfaceHeight + fontSize) {
-                                    buffer.drawText(singleCharBuffer, 0, 1, x, frozenY, textPaint)
+                                    buffer.drawText(trailChar, x, frozenY, textPaint)
                                 }
                             }
                         }
 
                         // 2. Select and draw new lead character
-                        val newChar = activeChars[Random.nextInt(charsLen)]
+                        val newChar = activeChars[Random.nextInt(charsLen)].toString()
                         lastLeadChars[i] = newChar
                         hasLeadChar[i] = true
-                        singleCharBuffer[0] = newChar
-                        buffer.drawText(singleCharBuffer, 0, 1, x, currentHeadY, headTextPaint)
+                        buffer.drawText(newChar, x, currentHeadY, headTextPaint)
 
                         if (currentHeadY - (trailLengths[i] * fontSize) > surfaceHeight) {
                             val respawnChance = 0.70f + (density * 0.29f)
