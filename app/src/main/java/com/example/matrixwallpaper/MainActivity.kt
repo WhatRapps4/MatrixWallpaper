@@ -18,6 +18,7 @@ import android.graphics.PorterDuffXfermode
 import android.graphics.Typeface
 import android.net.Uri
 import android.os.BatteryManager
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -461,7 +462,7 @@ fun WallpaperSettingsScreen() {
 }
 
 // ============================================================================
-// 2. REAL-TIME PREVIEW COMPOSABLE (CONFIGURABLE GLYPHS & FROZEN TRAILS)
+// 2. REAL-TIME PREVIEW COMPOSABLE (OPTIMIZED ZERO-ALLOCATION LOOP)
 // ============================================================================
 
 @Composable
@@ -480,9 +481,10 @@ fun LiveWallpaperPreviewSurface(
     charSetKey: String,
     modifier: Modifier = Modifier
 ) {
-    var rawPhoto by remember(photoReloadTrigger) {
+    // 1. Raw photo loading memoized strictly on disk change
+    val rawPhoto = remember(photoReloadTrigger) {
         val file = File(context.filesDir, "user_photo.jpg")
-        mutableStateOf(if (file.exists()) BitmapFactory.decodeFile(file.absolutePath) else null)
+        if (file.exists()) BitmapFactory.decodeFile(file.absolutePath) else null
     }
 
     var tick by remember { mutableLongStateOf(0L) }
@@ -497,19 +499,95 @@ fun LiveWallpaperPreviewSurface(
         CharacterSets.getChars(charSetKey)
     }
 
+    // Grid states
+    var surfaceW by remember { mutableIntStateOf(0) }
+    var surfaceH by remember { mutableIntStateOf(0) }
     var columns by remember { mutableIntStateOf(0) }
     var drops by remember { mutableStateOf(intArrayOf()) }
     var speeds by remember { mutableStateOf(intArrayOf()) }
     var trailLengths by remember { mutableStateOf(intArrayOf()) }
     var activeColumns by remember { mutableStateOf(booleanArrayOf()) }
-    var lastLeadChars by remember { mutableStateOf(emptyList<String>()) }
+    var lastLeadChars by remember { mutableStateOf(charArrayOf()) }
+    var hasLeadChar by remember { mutableStateOf(booleanArrayOf()) }
 
     var previewBufferBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var previewBufferCanvas by remember { mutableStateOf<AndroidCanvas?>(null) }
+    var cachedScaledPhoto by remember { mutableStateOf<Bitmap?>(null) }
+
+    // Persistent Paints & Filters (Zero allocation in onDraw)
+    val trailFadePaint = remember {
+        Paint().apply { style = Paint.Style.FILL }
+    }
+    val headPaint = remember {
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            typeface = Typeface.MONOSPACE
+            isFakeBoldText = true
+        }
+    }
+    val textPaint = remember {
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            typeface = Typeface.MONOSPACE
+            isFakeBoldText = true
+        }
+    }
+    val photoPaint = remember { Paint(Paint.ANTI_ALIAS_FLAG) }
+    val basePaint = remember { Paint(Paint.ANTI_ALIAS_FLAG) }
+
+    // Update paint colors when visual inputs mutate
+    LaunchedEffect(hue, brightness, density, blendMode, opacity, contrast, invertColors, visualEffect, fontSize) {
+        val fadeAlpha = (28 - (density * 24)).toInt().coerceIn(4, 32)
+        trailFadePaint.color = android.graphics.Color.argb(fadeAlpha, 0, 0, 0)
+
+        val primaryColor = android.graphics.Color.HSVToColor(
+            floatArrayOf(hue, 1.0f, brightness.coerceIn(0f, 1f))
+        )
+        val headColor = android.graphics.Color.HSVToColor(
+            floatArrayOf(hue, 0.20f, (brightness * 1.35f).coerceIn(0f, 1f))
+        )
+
+        headPaint.textSize = fontSize
+        headPaint.color = headColor
+        headPaint.setShadowLayer(14f, 0f, 0f, headColor)
+
+        textPaint.textSize = fontSize
+        textPaint.color = primaryColor
+        textPaint.setShadowLayer(8f, 0f, 0f, primaryColor)
+
+        val pdMode = when (blendMode) {
+            "SCREEN" -> PorterDuff.Mode.SCREEN
+            "OVERLAY" -> PorterDuff.Mode.OVERLAY
+            "ADD" -> PorterDuff.Mode.ADD
+            "SRC_ATOP" -> PorterDuff.Mode.SRC_ATOP
+            else -> PorterDuff.Mode.MULTIPLY
+        }
+
+        val filter = createCompositeFilter(brightness, contrast, hue, invertColors, visualEffect)
+        photoPaint.xfermode = PorterDuffXfermode(pdMode)
+        photoPaint.alpha = (opacity * 255).toInt().coerceIn(0, 255)
+        photoPaint.colorFilter = filter
+
+        basePaint.alpha = (opacity * 100).toInt()
+        basePaint.colorFilter = filter
+    }
+
+    // Re-cache scaled photo strictly when dimensions or image updates
+    LaunchedEffect(rawPhoto, surfaceW, surfaceH) {
+        val photo = rawPhoto
+        if (photo != null && surfaceW > 0 && surfaceH > 0) {
+            cachedScaledPhoto = ThumbnailUtilsCompat.centerCrop(photo, surfaceW, surfaceH)
+        } else {
+            cachedScaledPhoto = null
+        }
+    }
 
     Canvas(modifier = modifier) {
         val w = size.width.toInt().coerceAtLeast(1)
         val h = size.height.toInt().coerceAtLeast(1)
+
+        if (surfaceW != w || surfaceH != h) {
+            surfaceW = w
+            surfaceH = h
+        }
 
         val colCount = (size.width / fontSize).toInt().coerceAtLeast(1)
         if (columns != colCount || drops.size != colCount || previewBufferBitmap == null) {
@@ -522,7 +600,8 @@ fun LiveWallpaperPreviewSurface(
             val maxTrail = (22 + (effectiveDensity * 20)).toInt()
             trailLengths = IntArray(columns) { Random.nextInt(minTrail, maxTrail) }
             activeColumns = BooleanArray(columns) { Random.nextFloat() <= (density * 1.5f).coerceAtMost(1.0f) }
-            lastLeadChars = List(columns) { "" }
+            lastLeadChars = CharArray(columns) { ' ' }
+            hasLeadChar = BooleanArray(columns) { false }
 
             previewBufferBitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
             previewBufferCanvas = AndroidCanvas(previewBufferBitmap!!)
@@ -533,38 +612,12 @@ fun LiveWallpaperPreviewSurface(
         val bufferCanvas = previewBufferCanvas ?: return@Canvas
         val bufferBitmap = previewBufferBitmap ?: return@Canvas
 
-        val fadeAlpha = (28 - (density * 24)).toInt().coerceIn(4, 32)
-        val trailFadePaint = Paint().apply {
-            color = android.graphics.Color.argb(fadeAlpha, 0, 0, 0)
-            style = Paint.Style.FILL
-        }
-
+        // Wash buffer with trailing fade
         bufferCanvas.drawRect(0f, 0f, size.width, size.height, trailFadePaint)
 
-        val primaryColor = android.graphics.Color.HSVToColor(
-            floatArrayOf(hue, 1.0f, brightness.coerceIn(0f, 1f))
-        )
-        val headColor = android.graphics.Color.HSVToColor(
-            floatArrayOf(hue, 0.20f, (brightness * 1.35f).coerceIn(0f, 1f))
-        )
-
-        val headPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            textSize = fontSize
-            typeface = Typeface.MONOSPACE
-            isFakeBoldText = true
-            color = headColor
-            setShadowLayer(14f, 0f, 0f, headColor)
-        }
-
-        val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            textSize = fontSize
-            typeface = Typeface.MONOSPACE
-            isFakeBoldText = true
-            color = primaryColor
-            setShadowLayer(8f, 0f, 0f, primaryColor)
-        }
-
-        val updatedLastChars = lastLeadChars.toMutableList()
+        // Draw glyph streams without object allocations
+        val charsLen = activeChars.length
+        val charArrayBuffer = CharArray(1)
 
         for (i in 0 until columns) {
             if (!activeColumns[i]) continue
@@ -573,63 +626,45 @@ fun LiveWallpaperPreviewSurface(
             val currentHeadY = drops[i] * fontSize
             val stepDist = speeds[i]
 
-            // 1. Permanently freeze previous head positions into static trail glyphs
-            val previousChar = updatedLastChars.getOrNull(i).orEmpty()
-            if (previousChar.isNotEmpty()) {
+            // 1. Permanently freeze previous head position into static trail
+            if (hasLeadChar[i]) {
+                charArrayBuffer[0] = lastLeadChars[i]
                 for (s in 1..stepDist) {
                     val frozenY = currentHeadY - (s * fontSize)
                     if (frozenY > 0 && frozenY < size.height + fontSize) {
-                        bufferCanvas.drawText(previousChar, x, frozenY, textPaint)
+                        bufferCanvas.drawText(charArrayBuffer, 0, 1, x, frozenY, textPaint)
                     }
                 }
             }
 
-            // 2. Only the leading character changes from the active character set
-            val newLeadChar = activeChars[Random.nextInt(activeChars.length)].toString()
-            updatedLastChars[i] = newLeadChar
-            bufferCanvas.drawText(newLeadChar, x, currentHeadY, headPaint)
+            // 2. Select randomized new lead char directly into primitive array
+            val newChar = activeChars[Random.nextInt(charsLen)]
+            lastLeadChars[i] = newChar
+            hasLeadChar[i] = true
+            charArrayBuffer[0] = newChar
+            bufferCanvas.drawText(charArrayBuffer, 0, 1, x, currentHeadY, headPaint)
 
             if (currentHeadY - (trailLengths[i] * fontSize) > size.height) {
                 val respawnChance = 0.70f + (density * 0.29f)
                 if (Random.nextFloat() < respawnChance) {
                     drops[i] = Random.nextInt(-15, 0)
                     activeColumns[i] = Random.nextFloat() <= (density * 1.8f).coerceAtMost(1.0f)
-                    updatedLastChars[i] = ""
+                    hasLeadChar[i] = false
                 }
             }
             drops[i] += speeds[i]
         }
-        lastLeadChars = updatedLastChars
 
         native.drawColor(android.graphics.Color.BLACK)
         val saveId = native.saveLayer(0f, 0f, size.width, size.height, null)
 
         native.drawBitmap(bufferBitmap, 0f, 0f, null)
 
-        rawPhoto?.let { photo ->
-            val scaledPhoto = ThumbnailUtilsCompat.centerCrop(photo, w, h)
-            val pdMode = when (blendMode) {
-                "SCREEN" -> PorterDuff.Mode.SCREEN
-                "OVERLAY" -> PorterDuff.Mode.OVERLAY
-                "ADD" -> PorterDuff.Mode.ADD
-                "SRC_ATOP" -> PorterDuff.Mode.SRC_ATOP
-                else -> PorterDuff.Mode.MULTIPLY
+        cachedScaledPhoto?.let { photo ->
+            if (blendMode == "SCREEN" || blendMode == "ADD") {
+                native.drawBitmap(photo, 0f, 0f, basePaint)
             }
-
-            val photoPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                xfermode = PorterDuffXfermode(pdMode)
-                alpha = (opacity * 255).toInt().coerceIn(0, 255)
-                colorFilter = createCompositeFilter(brightness, contrast, hue, invertColors, visualEffect)
-            }
-
-            if (pdMode == PorterDuff.Mode.SCREEN || pdMode == PorterDuff.Mode.ADD) {
-                val basePaint = Paint().apply {
-                    alpha = (opacity * 100).toInt()
-                    colorFilter = photoPaint.colorFilter
-                }
-                native.drawBitmap(scaledPhoto, 0f, 0f, basePaint)
-            }
-            native.drawBitmap(scaledPhoto, 0f, 0f, photoPaint)
+            native.drawBitmap(photo, 0f, 0f, photoPaint)
         }
 
         native.restoreToCount(saveId)
@@ -646,7 +681,7 @@ private fun saveUriToInternalStorage(context: Context, uri: Uri) {
 }
 
 // ============================================================================
-// 3. LIVE WALLPAPER SERVICE ENGINE (CONFIGURABLE CHARACTER STYLES)
+// 3. LIVE WALLPAPER SERVICE ENGINE (HARDWARE ACCELERATION & ZERO-ALLOCATION)
 // ============================================================================
 
 class MatrixWallpaperService : WallpaperService() {
@@ -670,7 +705,9 @@ class MatrixWallpaperService : WallpaperService() {
         private var speeds = IntArray(0)
         private var trailLengths = IntArray(0)
         private var activeCols = BooleanArray(0)
-        private var lastLeadChars = Array(0) { "" }
+        private var lastLeadChars = CharArray(0)
+        private var hasLeadChar = BooleanArray(0)
+        private val singleCharBuffer = CharArray(1)
 
         private var hue = 120f
         private var brightness = 1.0f
@@ -681,27 +718,24 @@ class MatrixWallpaperService : WallpaperService() {
         private var invertColors = false
         private var visualEffect = "NONE"
         private var currentBatteryPct = 100f
+        private var frameIntervalMs = 33L // Adaptive 30 FPS or 20 FPS on low battery
 
         private var rawPhotoBitmap: Bitmap? = null
         private var scaledPhotoBitmap: Bitmap? = null
         private var codeBufferBitmap: Bitmap? = null
         private var codeBufferCanvas: AndroidCanvas? = null
 
-        private val trailFadePaint = Paint().apply {
-            style = Paint.Style.FILL
-        }
-
+        private val trailFadePaint = Paint().apply { style = Paint.Style.FILL }
         private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             typeface = Typeface.MONOSPACE
             isFakeBoldText = true
         }
-
         private val headTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             typeface = Typeface.MONOSPACE
             isFakeBoldText = true
         }
-
         private val photoBlendPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val photoBasePaint = Paint(Paint.ANTI_ALIAS_FLAG)
 
         private val batteryReceiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context?, intent: Intent?) {
@@ -709,6 +743,8 @@ class MatrixWallpaperService : WallpaperService() {
                 val scale = intent?.getIntExtra(BatteryManager.EXTRA_SCALE, -1) ?: -1
                 if (level >= 0 && scale > 0) {
                     currentBatteryPct = (level.toFloat() / scale.toFloat()) * 100f
+                    // Adaptive frame rate: throttle to 20 FPS if battery <= 20%
+                    frameIntervalMs = if (currentBatteryPct <= 20f) 50L else 33L
                     if (batteryShift) {
                         updatePaintColors()
                     }
@@ -720,7 +756,7 @@ class MatrixWallpaperService : WallpaperService() {
             override fun run() {
                 drawFrame()
                 if (isVisible) {
-                    handler.postDelayed(this, 33L)
+                    handler.postDelayed(this, frameIntervalMs)
                 }
             }
         }
@@ -770,7 +806,8 @@ class MatrixWallpaperService : WallpaperService() {
             val maxTrail = (22 + (effectiveDensity * 20)).toInt()
             trailLengths = IntArray(columns) { Random.nextInt(minTrail, maxTrail) }
             activeCols = BooleanArray(columns) { Random.nextFloat() <= (density * 1.5f).coerceAtMost(1.0f) }
-            lastLeadChars = Array(columns) { "" }
+            lastLeadChars = CharArray(columns) { ' ' }
+            hasLeadChar = BooleanArray(columns) { false }
 
             codeBufferBitmap = Bitmap.createBitmap(surfaceWidth, surfaceHeight, Bitmap.Config.ARGB_8888)
             codeBufferCanvas = AndroidCanvas(codeBufferBitmap!!)
@@ -841,11 +878,16 @@ class MatrixWallpaperService : WallpaperService() {
             val fadeAlpha = (28 - (density * 24)).toInt().coerceIn(4, 32)
             trailFadePaint.color = android.graphics.Color.argb(fadeAlpha, 0, 0, 0)
 
-            photoBlendPaint.xfermode = PorterDuffXfermode(blendMode)
-            photoBlendPaint.alpha = (opacity * 255).toInt().coerceIn(0, 255)
-            photoBlendPaint.colorFilter = createCompositeFilter(
+            val filter = createCompositeFilter(
                 brightness, contrast, activeHue, invertColors, visualEffect
             )
+
+            photoBlendPaint.xfermode = PorterDuffXfermode(blendMode)
+            photoBlendPaint.alpha = (opacity * 255).toInt().coerceIn(0, 255)
+            photoBlendPaint.colorFilter = filter
+
+            photoBasePaint.alpha = (opacity * 110).toInt()
+            photoBasePaint.colorFilter = filter
         }
 
         private fun loadPhotoFromDisk() {
@@ -865,12 +907,25 @@ class MatrixWallpaperService : WallpaperService() {
             val holder = surfaceHolder
             var canvas: AndroidCanvas? = null
             try {
-                canvas = holder.lockCanvas()
-                if (canvas != null && codeBufferCanvas != null && codeBufferBitmap != null) {
-                    codeBufferCanvas!!.drawRect(
+                // Hardware-accelerated canvas on API 26+, fallback to lockCanvas
+                canvas = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    try {
+                        holder.lockHardwareCanvas()
+                    } catch (_: Exception) {
+                        holder.lockCanvas()
+                    }
+                } else {
+                    holder.lockCanvas()
+                }
+
+                val buffer = codeBufferCanvas
+                val bufferBmp = codeBufferBitmap
+                if (canvas != null && buffer != null && bufferBmp != null) {
+                    buffer.drawRect(
                         0f, 0f, surfaceWidth.toFloat(), surfaceHeight.toFloat(), trailFadePaint
                     )
 
+                    val charsLen = activeChars.length
                     for (i in 0 until columns) {
                         if (!activeCols[i]) continue
 
@@ -879,27 +934,29 @@ class MatrixWallpaperService : WallpaperService() {
                         val stepDist = speeds[i]
 
                         // 1. Permanently freeze previous head positions into static trail glyphs
-                        val previousChar = lastLeadChars.getOrNull(i).orEmpty()
-                        if (previousChar.isNotEmpty()) {
+                        if (hasLeadChar[i]) {
+                            singleCharBuffer[0] = lastLeadChars[i]
                             for (s in 1..stepDist) {
                                 val frozenY = currentHeadY - (s * fontSize)
                                 if (frozenY > 0 && frozenY < surfaceHeight + fontSize) {
-                                    codeBufferCanvas!!.drawText(previousChar, x, frozenY, textPaint)
+                                    buffer.drawText(singleCharBuffer, 0, 1, x, frozenY, textPaint)
                                 }
                             }
                         }
 
-                        // 2. Only the leading character changes and draws from the active character set
-                        val newLeadChar = activeChars[Random.nextInt(activeChars.length)].toString()
-                        lastLeadChars[i] = newLeadChar
-                        codeBufferCanvas!!.drawText(newLeadChar, x, currentHeadY, headTextPaint)
+                        // 2. Select and draw new lead character
+                        val newChar = activeChars[Random.nextInt(charsLen)]
+                        lastLeadChars[i] = newChar
+                        hasLeadChar[i] = true
+                        singleCharBuffer[0] = newChar
+                        buffer.drawText(singleCharBuffer, 0, 1, x, currentHeadY, headTextPaint)
 
                         if (currentHeadY - (trailLengths[i] * fontSize) > surfaceHeight) {
                             val respawnChance = 0.70f + (density * 0.29f)
                             if (Random.nextFloat() < respawnChance) {
                                 drops[i] = Random.nextInt(-15, 0)
                                 activeCols[i] = Random.nextFloat() <= (density * 1.8f).coerceAtMost(1.0f)
-                                lastLeadChars[i] = ""
+                                hasLeadChar[i] = false
                             }
                         }
                         drops[i] += speeds[i]
@@ -908,15 +965,11 @@ class MatrixWallpaperService : WallpaperService() {
                     canvas.drawColor(android.graphics.Color.BLACK)
                     val layerId = canvas.saveLayer(0f, 0f, surfaceWidth.toFloat(), surfaceHeight.toFloat(), null)
 
-                    canvas.drawBitmap(codeBufferBitmap!!, 0f, 0f, null)
+                    canvas.drawBitmap(bufferBmp, 0f, 0f, null)
 
                     scaledPhotoBitmap?.let { photo ->
                         if (blendMode == PorterDuff.Mode.SCREEN || blendMode == PorterDuff.Mode.ADD) {
-                            val basePaint = Paint().apply {
-                                alpha = (opacity * 110).toInt()
-                                colorFilter = photoBlendPaint.colorFilter
-                            }
-                            canvas.drawBitmap(photo, 0f, 0f, basePaint)
+                            canvas.drawBitmap(photo, 0f, 0f, photoBasePaint)
                         }
                         canvas.drawBitmap(photo, 0f, 0f, photoBlendPaint)
                     }
