@@ -154,6 +154,7 @@ fun WallpaperSettingsScreen() {
     var batteryColorShift by remember { mutableStateOf(prefs.getBoolean("battery_shift", false)) }
     var invertColors by remember { mutableStateOf(prefs.getBoolean("invert_colors", false)) }
     var visualEffect by remember { mutableStateOf(prefs.getString("visual_effect", "NONE") ?: "NONE") }
+    var touchDisruptionEnabled by remember { mutableStateOf(prefs.getBoolean("touch_disruption_enabled", true)) }
     var glitchColor by remember { mutableIntStateOf(prefs.getInt("glitch_color", GlitchPalette.DEFAULT_COLOR)) }
 
     var currentBatteryPct by remember { mutableFloatStateOf(100f) }
@@ -222,7 +223,7 @@ fun WallpaperSettingsScreen() {
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        // --- REAL-TIME LIVE PREVIEW BACKGROUND WITH TOUCH DISRUPTION ---
+        // --- REAL-TIME LIVE PREVIEW BACKGROUND ---
         LiveWallpaperPreviewSurface(
             context = context,
             photoReloadTrigger = photoReloadTrigger,
@@ -236,6 +237,7 @@ fun WallpaperSettingsScreen() {
             fontSize = fontSizeVal,
             density = densityVal,
             charSetKey = charSetKey,
+            touchDisruptionEnabled = touchDisruptionEnabled,
             glitchColor = glitchColor,
             modifier = Modifier.fillMaxSize()
         )
@@ -264,14 +266,16 @@ fun WallpaperSettingsScreen() {
             )
 
             // Touch interactive notification banner
-            Card(colors = CardDefaults.cardColors(containerColor = Color(0xDD002A0A))) {
-                Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = "⚡ Touch disruption active: tap or drag to radiate a shockwave!",
-                        color = Color(0xFF80FF95),
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium
-                    )
+            if (touchDisruptionEnabled) {
+                Card(colors = CardDefaults.cardColors(containerColor = Color(0xDD002A0A))) {
+                    Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = "⚡ Touch disruption active: tap or drag to radiate a shockwave!",
+                            color = Color(0xFF80FF95),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
                 }
             }
 
@@ -316,7 +320,7 @@ fun WallpaperSettingsScreen() {
                 }
             }
 
-            // 3. Touch Disruption Glitch Color Palette (12 Colors)
+            // 3. Touch Disruption Toggle & Glitch Color Palette
             Card(colors = CardDefaults.cardColors(containerColor = Color(0xCC161616))) {
                 Column(modifier = Modifier.padding(14.dp).fillMaxWidth()) {
                     Row(
@@ -324,41 +328,64 @@ fun WallpaperSettingsScreen() {
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("3. Touch Glitch Color", color = Color.White, fontWeight = FontWeight.SemiBold)
-                        Text(selectedGlitchName, color = Color(glitchColor), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("3. Touch Disruption Effect", color = Color.White, fontWeight = FontWeight.SemiBold)
+                            Text("Radiates an outward shockwave and scrambles code on touch", color = Color.Gray, fontSize = 11.sp)
+                        }
+                        Switch(
+                            checked = touchDisruptionEnabled,
+                            onCheckedChange = {
+                                touchDisruptionEnabled = it
+                                prefs.edit().putBoolean("touch_disruption_enabled", it).apply()
+                            }
+                        )
                     }
-                    Text("Color for shockwave rings and scrambled glitch runes", color = Color.Gray, fontSize = 11.sp)
-                    Spacer(modifier = Modifier.height(12.dp))
 
-                    // 12-Color Palette (2 rows of 6 color chips)
-                    val rows = GlitchPalette.COLORS.chunked(6)
-                    rows.forEach { colorRow ->
+                    if (touchDisruptionEnabled) {
+                        Spacer(modifier = Modifier.height(12.dp))
+                        HorizontalDivider(color = Color(0x33FFFFFF))
+                        Spacer(modifier = Modifier.height(10.dp))
+
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceEvenly,
+                            horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            colorRow.forEach { paletteItem ->
-                                val isSelected = (glitchColor == paletteItem.argb)
-                                Box(
-                                    modifier = Modifier
-                                        .size(42.dp)
-                                        .padding(4.dp)
-                                        .clip(CircleShape)
-                                        .background(paletteItem.composeColor)
-                                        .border(
-                                            width = if (isSelected) 3.dp else 1.dp,
-                                            color = if (isSelected) Color.White else Color(0x66FFFFFF),
-                                            shape = CircleShape
-                                        )
-                                        .clickable {
-                                            glitchColor = paletteItem.argb
-                                            prefs.edit().putInt("glitch_color", paletteItem.argb).apply()
-                                        }
-                                )
-                            }
+                            Text("Glitch Ring & Rune Color", color = Color.LightGray, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                            Text(selectedGlitchName, color = Color(glitchColor), fontSize = 12.sp, fontWeight = FontWeight.Bold)
                         }
-                        Spacer(modifier = Modifier.height(8.dp))
+                        Spacer(modifier = Modifier.height(10.dp))
+
+                        // 12-Color Palette (2 rows of 6 color chips)
+                        val rows = GlitchPalette.COLORS.chunked(6)
+                        rows.forEach { colorRow ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceEvenly,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                colorRow.forEach { paletteItem ->
+                                    val isSelected = (glitchColor == paletteItem.argb)
+                                    Box(
+                                        modifier = Modifier
+                                            .size(42.dp)
+                                            .padding(4.dp)
+                                            .clip(CircleShape)
+                                            .background(paletteItem.composeColor)
+                                            .border(
+                                                width = if (isSelected) 3.dp else 1.dp,
+                                                color = if (isSelected) Color.White else Color(0x66FFFFFF),
+                                                shape = CircleShape
+                                            )
+                                            .clickable {
+                                                glitchColor = paletteItem.argb
+                                                prefs.edit().putInt("glitch_color", paletteItem.argb).apply()
+                                            }
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(8.dp))
+                        }
                     }
                 }
             }
@@ -565,7 +592,7 @@ fun WallpaperSettingsScreen() {
 }
 
 // ============================================================================
-// 2. REAL-TIME PREVIEW COMPOSABLE WITH SELECTABLE GLITCH COLOR
+// 2. REAL-TIME PREVIEW COMPOSABLE WITH TOGGLEABLE TOUCH DISRUPTION
 // ============================================================================
 
 @Composable
@@ -582,6 +609,7 @@ fun LiveWallpaperPreviewSurface(
     fontSize: Float,
     density: Float,
     charSetKey: String,
+    touchDisruptionEnabled: Boolean,
     glitchColor: Int,
     modifier: Modifier = Modifier
 ) {
@@ -591,6 +619,13 @@ fun LiveWallpaperPreviewSurface(
     }
 
     val activeRipples = remember { CopyOnWriteArrayList<TouchRipple>() }
+
+    // Clear active shockwaves immediately when toggled off
+    LaunchedEffect(touchDisruptionEnabled) {
+        if (!touchDisruptionEnabled) {
+            activeRipples.clear()
+        }
+    }
 
     var tick by remember { mutableLongStateOf(0L) }
     LaunchedEffect(Unit) {
@@ -616,13 +651,15 @@ fun LiveWallpaperPreviewSurface(
     var previewBufferCanvas by remember { mutableStateOf<AndroidCanvas?>(null) }
 
     Canvas(
-        modifier = modifier.pointerInput(Unit) {
-            detectTapGestures(
-                onPress = { offset ->
-                    if (activeRipples.size >= 5) activeRipples.removeAt(0)
-                    activeRipples.add(TouchRipple(offset.x, offset.y))
-                }
-            )
+        modifier = modifier.pointerInput(touchDisruptionEnabled) {
+            if (touchDisruptionEnabled) {
+                detectTapGestures(
+                    onPress = { offset ->
+                        if (activeRipples.size >= 5) activeRipples.removeAt(0)
+                        activeRipples.add(TouchRipple(offset.x, offset.y))
+                    }
+                )
+            }
         }
     ) {
         val w = size.width.toInt().coerceAtLeast(1)
@@ -651,12 +688,14 @@ fun LiveWallpaperPreviewSurface(
         val bufferCanvas = previewBufferCanvas ?: return@Canvas
         val bufferBitmap = previewBufferBitmap ?: return@Canvas
 
-        // Update active ripples
-        val rippleIter = activeRipples.iterator()
-        while (rippleIter.hasNext()) {
-            val rip = rippleIter.next()
-            if (!rip.update(22f)) {
-                activeRipples.remove(rip)
+        // Update active ripples if enabled
+        if (touchDisruptionEnabled) {
+            val rippleIter = activeRipples.iterator()
+            while (rippleIter.hasNext()) {
+                val rip = rippleIter.next()
+                if (!rip.update(22f)) {
+                    activeRipples.remove(rip)
+                }
             }
         }
 
@@ -705,10 +744,12 @@ fun LiveWallpaperPreviewSurface(
 
         bufferCanvas.drawRect(0f, 0f, size.width, size.height, trailFadePaint)
 
-        // Draw radiating ripple waves on the buffer
-        for (rip in activeRipples) {
-            rippleRingPaint.alpha = (rip.alpha * 180).toInt().coerceIn(0, 255)
-            bufferCanvas.drawCircle(rip.x, rip.y, rip.radius, rippleRingPaint)
+        // Draw radiating ripple waves on the buffer if enabled
+        if (touchDisruptionEnabled) {
+            for (rip in activeRipples) {
+                rippleRingPaint.alpha = (rip.alpha * 180).toInt().coerceIn(0, 255)
+                bufferCanvas.drawCircle(rip.x, rip.y, rip.radius, rippleRingPaint)
+            }
         }
 
         val updatedLastChars = lastLeadChars.toMutableList()
@@ -722,7 +763,7 @@ fun LiveWallpaperPreviewSurface(
             val baseY = drops[i] * fontSize
             val stepDist = speeds[i]
 
-            // 1. Draw persistent trailing frozen glyphs with radial displacement
+            // 1. Draw persistent trailing frozen glyphs
             if (hasLeadChar[i]) {
                 val trailChar = updatedLastChars[i]
                 for (s in 1..stepDist) {
@@ -733,18 +774,20 @@ fun LiveWallpaperPreviewSurface(
                         var glyph = trailChar
                         var paintToUse = textPaint
 
-                        for (rip in activeRipples) {
-                            val dist = hypot(drawX - rip.x, drawY - rip.y)
-                            val ringDist = kotlin.math.abs(dist - rip.radius)
-                            if (ringDist < rip.ringWidth) {
-                                val intensity = (1.0f - (ringDist / rip.ringWidth)) * rip.alpha
-                                val angle = atan2(drawY - rip.y, drawX - rip.x)
-                                val pushAmount = intensity * 45f
-                                drawX += cos(angle) * pushAmount
-                                drawY += sin(angle) * pushAmount
-                                glyph = CharacterSets.GLITCH[Random.nextInt(glitchLen)].toString()
-                                paintToUse = glitchPaint
-                                break
+                        if (touchDisruptionEnabled) {
+                            for (rip in activeRipples) {
+                                val dist = hypot(drawX - rip.x, drawY - rip.y)
+                                val ringDist = kotlin.math.abs(dist - rip.radius)
+                                if (ringDist < rip.ringWidth) {
+                                    val intensity = (1.0f - (ringDist / rip.ringWidth)) * rip.alpha
+                                    val angle = atan2(drawY - rip.y, drawX - rip.x)
+                                    val pushAmount = intensity * 45f
+                                    drawX += cos(angle) * pushAmount
+                                    drawY += sin(angle) * pushAmount
+                                    glyph = CharacterSets.GLITCH[Random.nextInt(glitchLen)].toString()
+                                    paintToUse = glitchPaint
+                                    break
+                                }
                             }
                         }
                         bufferCanvas.drawText(glyph, drawX, drawY, paintToUse)
@@ -752,25 +795,27 @@ fun LiveWallpaperPreviewSurface(
                 }
             }
 
-            // 2. Select and draw new lead character with radial displacement
+            // 2. Select and draw new lead character
             var leadDrawX = baseX
             var leadDrawY = baseY
             var leadGlyph = activeChars[Random.nextInt(charsLen)].toString()
             var leadPaint = headPaint
 
-            for (rip in activeRipples) {
-                val dist = hypot(leadDrawX - rip.x, leadDrawY - rip.y)
-                val ringDist = kotlin.math.abs(dist - rip.radius)
-                if (ringDist < rip.ringWidth) {
-                    val intensity = (1.0f - (ringDist / rip.ringWidth)) * rip.alpha
-                    val angle = atan2(leadDrawY - rip.y, leadDrawX - rip.x)
-                    val pushAmount = intensity * 60f
-                    leadDrawX += cos(angle) * pushAmount
-                    leadDrawY += sin(angle) * pushAmount
-                    leadGlyph = CharacterSets.GLITCH[Random.nextInt(glitchLen)].toString()
-                    leadPaint = glitchPaint
-                    drops[i] += Random.nextInt(1, 4) // Disrupt stream speed
-                    break
+            if (touchDisruptionEnabled) {
+                for (rip in activeRipples) {
+                    val dist = hypot(leadDrawX - rip.x, leadDrawY - rip.y)
+                    val ringDist = kotlin.math.abs(dist - rip.radius)
+                    if (ringDist < rip.ringWidth) {
+                        val intensity = (1.0f - (ringDist / rip.ringWidth)) * rip.alpha
+                        val angle = atan2(leadDrawY - rip.y, leadDrawX - rip.x)
+                        val pushAmount = intensity * 60f
+                        leadDrawX += cos(angle) * pushAmount
+                        leadDrawY += sin(angle) * pushAmount
+                        leadGlyph = CharacterSets.GLITCH[Random.nextInt(glitchLen)].toString()
+                        leadPaint = glitchPaint
+                        drops[i] += Random.nextInt(1, 4) // Disrupt stream speed
+                        break
+                    }
                 }
             }
 
@@ -839,7 +884,7 @@ private fun saveUriToInternalStorage(context: Context, uri: Uri) {
 }
 
 // ============================================================================
-// 3. LIVE WALLPAPER SERVICE ENGINE (WITH TOUCH RIPPLES & SELECTED GLITCH COLOR)
+// 3. LIVE WALLPAPER SERVICE ENGINE (WITH TOGGLEABLE TOUCH DISRUPTION)
 // ============================================================================
 
 class MatrixWallpaperService : WallpaperService() {
@@ -874,6 +919,7 @@ class MatrixWallpaperService : WallpaperService() {
         private var batteryShift = false
         private var invertColors = false
         private var visualEffect = "NONE"
+        private var touchDisruptionEnabled = true
         private var glitchColor = GlitchPalette.DEFAULT_COLOR
         private var currentBatteryPct = 100f
 
@@ -929,10 +975,10 @@ class MatrixWallpaperService : WallpaperService() {
 
         override fun onCreate(surfaceHolder: SurfaceHolder?) {
             super.onCreate(surfaceHolder)
-            setTouchEventsEnabled(true)
+            loadPreferences()
+            setTouchEventsEnabled(touchDisruptionEnabled)
             prefs.registerOnSharedPreferenceChangeListener(this)
             registerReceiver(batteryReceiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
-            loadPreferences()
             loadPhotoFromDisk()
         }
 
@@ -950,6 +996,7 @@ class MatrixWallpaperService : WallpaperService() {
          */
         override fun onTouchEvent(event: MotionEvent?) {
             super.onTouchEvent(event)
+            if (!touchDisruptionEnabled) return
             event ?: return
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE -> {
@@ -1023,7 +1070,14 @@ class MatrixWallpaperService : WallpaperService() {
             batteryShift = prefs.getBoolean("battery_shift", false)
             invertColors = prefs.getBoolean("invert_colors", false)
             visualEffect = prefs.getString("visual_effect", "NONE") ?: "NONE"
+            touchDisruptionEnabled = prefs.getBoolean("touch_disruption_enabled", true)
             glitchColor = prefs.getInt("glitch_color", GlitchPalette.DEFAULT_COLOR)
+
+            // Dynamically configure native touch event delivery
+            setTouchEventsEnabled(touchDisruptionEnabled)
+            if (!touchDisruptionEnabled) {
+                activeRipples.clear()
+            }
 
             val modeName = prefs.getString("blend_mode", "MULTIPLY") ?: "MULTIPLY"
             blendMode = when (modeName) {
@@ -1110,12 +1164,14 @@ class MatrixWallpaperService : WallpaperService() {
                 val buffer = codeBufferCanvas
                 val bufferBmp = codeBufferBitmap
                 if (canvas != null && buffer != null && bufferBmp != null) {
-                    // Update active ripples
-                    val ripIter = activeRipples.iterator()
-                    while (ripIter.hasNext()) {
-                        val rip = ripIter.next()
-                        if (!rip.update(22f)) {
-                            activeRipples.remove(rip)
+                    // Update active ripples if enabled
+                    if (touchDisruptionEnabled) {
+                        val ripIter = activeRipples.iterator()
+                        while (ripIter.hasNext()) {
+                            val rip = ripIter.next()
+                            if (!rip.update(22f)) {
+                                activeRipples.remove(rip)
+                            }
                         }
                     }
 
@@ -1123,10 +1179,12 @@ class MatrixWallpaperService : WallpaperService() {
                         0f, 0f, surfaceWidth.toFloat(), surfaceHeight.toFloat(), trailFadePaint
                     )
 
-                    // Draw radiating shockwave rings on buffer
-                    for (rip in activeRipples) {
-                        rippleRingPaint.alpha = (rip.alpha * 180).toInt().coerceIn(0, 255)
-                        buffer.drawCircle(rip.x, rip.y, rip.radius, rippleRingPaint)
+                    // Draw radiating shockwave rings on buffer if enabled
+                    if (touchDisruptionEnabled) {
+                        for (rip in activeRipples) {
+                            rippleRingPaint.alpha = (rip.alpha * 180).toInt().coerceIn(0, 255)
+                            buffer.drawCircle(rip.x, rip.y, rip.radius, rippleRingPaint)
+                        }
                     }
 
                     val charsLen = activeChars.length
@@ -1139,7 +1197,7 @@ class MatrixWallpaperService : WallpaperService() {
                         val baseY = drops[i] * fontSize
                         val stepDist = speeds[i]
 
-                        // 1. Permanently freeze previous head positions into static trail glyphs with radial displacement
+                        // 1. Permanently freeze previous head positions into static trail glyphs
                         if (hasLeadChar[i]) {
                             val trailChar = lastLeadChars[i]
                             for (s in 1..stepDist) {
@@ -1150,18 +1208,20 @@ class MatrixWallpaperService : WallpaperService() {
                                     var glyph = trailChar
                                     var paintToUse = textPaint
 
-                                    for (rip in activeRipples) {
-                                        val dist = hypot(drawX - rip.x, drawY - rip.y)
-                                        val ringDist = kotlin.math.abs(dist - rip.radius)
-                                        if (ringDist < rip.ringWidth) {
-                                            val intensity = (1.0f - (ringDist / rip.ringWidth)) * rip.alpha
-                                            val angle = atan2(drawY - rip.y, drawX - rip.x)
-                                            val push = intensity * 45f
-                                            drawX += cos(angle) * push
-                                            drawY += sin(angle) * push
-                                            glyph = CharacterSets.GLITCH[Random.nextInt(glitchLen)].toString()
-                                            paintToUse = glitchPaint
-                                            break
+                                    if (touchDisruptionEnabled) {
+                                        for (rip in activeRipples) {
+                                            val dist = hypot(drawX - rip.x, drawY - rip.y)
+                                            val ringDist = kotlin.math.abs(dist - rip.radius)
+                                            if (ringDist < rip.ringWidth) {
+                                                val intensity = (1.0f - (ringDist / rip.ringWidth)) * rip.alpha
+                                                val angle = atan2(drawY - rip.y, drawX - rip.x)
+                                                val push = intensity * 45f
+                                                drawX += cos(angle) * push
+                                                drawY += sin(angle) * push
+                                                glyph = CharacterSets.GLITCH[Random.nextInt(glitchLen)].toString()
+                                                paintToUse = glitchPaint
+                                                break
+                                            }
                                         }
                                     }
                                     buffer.drawText(glyph, drawX, drawY, paintToUse)
@@ -1169,25 +1229,27 @@ class MatrixWallpaperService : WallpaperService() {
                             }
                         }
 
-                        // 2. Select and draw new lead character with radial displacement
+                        // 2. Select and draw new lead character
                         var leadDrawX = baseX
                         var leadDrawY = baseY
                         var leadGlyph = activeChars[Random.nextInt(charsLen)].toString()
                         var leadPaint = headTextPaint
 
-                        for (rip in activeRipples) {
-                            val dist = hypot(leadDrawX - rip.x, leadDrawY - rip.y)
-                            val ringDist = kotlin.math.abs(dist - rip.radius)
-                            if (ringDist < rip.ringWidth) {
-                                val intensity = (1.0f - (ringDist / rip.ringWidth)) * rip.alpha
-                                val angle = atan2(leadDrawY - rip.y, leadDrawX - rip.x)
-                                val push = intensity * 60f
-                                leadDrawX += cos(angle) * push
-                                leadDrawY += sin(angle) * push
-                                leadGlyph = CharacterSets.GLITCH[Random.nextInt(glitchLen)].toString()
-                                leadPaint = glitchPaint
-                                drops[i] += Random.nextInt(1, 4)
-                                break
+                        if (touchDisruptionEnabled) {
+                            for (rip in activeRipples) {
+                                val dist = hypot(leadDrawX - rip.x, leadDrawY - rip.y)
+                                val ringDist = kotlin.math.abs(dist - rip.radius)
+                                if (ringDist < rip.ringWidth) {
+                                    val intensity = (1.0f - (ringDist / rip.ringWidth)) * rip.alpha
+                                    val angle = atan2(leadDrawY - rip.y, leadDrawX - rip.x)
+                                    val push = intensity * 60f
+                                    leadDrawX += cos(angle) * push
+                                    leadDrawY += sin(angle) * push
+                                    leadGlyph = CharacterSets.GLITCH[Random.nextInt(glitchLen)].toString()
+                                    leadPaint = glitchPaint
+                                    drops[i] += Random.nextInt(1, 4)
+                                    break
+                                }
                             }
                         }
 
