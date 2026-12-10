@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="com.example.matrixwallpaper">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
+    <!-- Required so Android recognizes this app as a Live Wallpaper provider -->
     <uses-feature
         android:name="android.software.live_wallpaper"
         android:required="true" />
@@ -12,6 +12,7 @@
         android:supportsRtl="true"
         android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
 
+        <!-- Settings & Photo Picker Activity -->
         <activity
             android:name=".MainActivity"
             android:exported="true">
@@ -21,6 +22,7 @@
             </intent-filter>
         </activity>
 
+        <!-- Live Wallpaper Service -->
         <service
             android:name=".MatrixWallpaperService"
             android:exported="true"
